@@ -1412,14 +1412,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               <View
                 testID="thread-unread-red-dot"
                 pointerEvents="none"
-                className="bg-destructive"
+                className="bg-red-500"
                 style={{
                   position: "absolute",
-                  top: Math.max(0, (titleLineHeight - projectIconSize) / 2 - 2),
-                  right: -2,
-                  width: 8,
-                  height: 8,
-                  borderRadius: 4,
+                  top: Math.max(-2, (titleLineHeight - projectIconSize) / 2 - 3),
+                  right: -3,
+                  width: 9,
+                  height: 9,
+                  borderRadius: 4.5,
                 }}
               />
             ) : null}
@@ -1429,11 +1429,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             <View
               testID="thread-unread-red-dot"
               pointerEvents="none"
-              className="bg-destructive"
+              className="bg-red-500"
               style={{
-                width: 8,
-                height: 8,
-                borderRadius: 4,
+                width: 9,
+                height: 9,
+                borderRadius: 4.5,
               }}
             />
           </View>
