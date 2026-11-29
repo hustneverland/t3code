@@ -1,5 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { ChevronDownIcon, SquarePenIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -8,8 +9,15 @@ import { memo } from "react";
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import { parseTimestampDate } from "../../timestampFormat";
 import { useUiStateStore } from "../../uiStateStore";
-import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import {
+  hasUnseenCompletion,
+  resolveSidebarFolderDot,
+  resolveSidebarRowStatus,
+  resolveThreadLastVisitedAt,
+  shouldShowThreadUnreadDot,
+} from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -42,6 +50,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  snoozeNow: string;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (
@@ -52,22 +61,36 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { group, collapsed, hiddenThreads } = props;
+  const { group, collapsed, hiddenThreads, snoozeNow } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const dot = collapsed
-    ? resolveSidebarFolderDot(
-        hiddenThreads.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-            ],
-          ),
-        })),
-      )
-    : null;
+  const resolvedHiddenThreads = collapsed
+    ? hiddenThreads.map((thread) => ({
+        ...thread,
+        lastVisitedAt: resolveThreadLastVisitedAt(
+          thread.lastVisitedAt,
+          localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
+        ),
+      }))
+    : [];
+  const dot = collapsed ? resolveSidebarFolderDot(resolvedHiddenThreads) : null;
+  const unreadCount = collapsed
+    ? resolvedHiddenThreads.filter((thread) => {
+        const wokeAt = threadWokeAt(thread, { now: snoozeNow });
+        const wokeAtDate = wokeAt === null ? null : parseTimestampDate(wokeAt);
+        const lastVisitedDate =
+          thread.lastVisitedAt === undefined ? null : parseTimestampDate(thread.lastVisitedAt);
+        const isWoke =
+          wokeAtDate !== null &&
+          (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
+          thread.settledOverride !== "settled";
+        return shouldShowThreadUnreadDot({
+          status: resolveSidebarRowStatus(thread),
+          isUnread: hasUnseenCompletion(thread),
+          isWoke,
+        });
+      }).length
+    : 0;
   return (
     <li
       data-testid="sidebar-project-folder"
@@ -92,7 +115,15 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90">
           {group.displayName}
         </span>
-        {dot ? (
+        {unreadCount > 0 ? (
+          <span
+            data-testid="sidebar-folder-unread-badge"
+            className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-destructive px-1 text-3xs font-semibold leading-none text-white tabular-nums"
+          >
+            {unreadCount > 99 ? "99+" : unreadCount}
+            {dot ? <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span> : null}
+          </span>
+        ) : dot ? (
           <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
             <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
           </span>

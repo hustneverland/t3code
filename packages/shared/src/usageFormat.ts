@@ -288,6 +288,39 @@ export function formatRelativeHourShort(
   return formatDateTimeShort(hourStart, timeZone, hour12, locale);
 }
 
+function zonedWallClockUtcMs(instantMs: number, timeZone: string): number {
+  const parts = dateTimeFormatter("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(instantMs));
+  const value = (type: Intl.DateTimeFormatPartTypes) =>
+    Number.parseInt(parts.find((part) => part.type === type)?.value ?? "0", 10);
+  return Date.UTC(
+    value("year"),
+    value("month") - 1,
+    value("day"),
+    value("hour"),
+    value("minute"),
+    value("second"),
+  );
+}
+
+function startOfCalendarDayMs(day: string, timeZone: string): number {
+  const targetUtcMs = Date.parse(`${day}T00:00:00Z`);
+  let candidate = targetUtcMs;
+  for (let i = 0; i < 2; i += 1) {
+    const offsetMs = zonedWallClockUtcMs(candidate, timeZone) - candidate;
+    candidate = targetUtcMs - offsetMs;
+  }
+  return candidate;
+}
+
 export function makeWindow(
   days: number,
   now = new Date(),
@@ -313,13 +346,20 @@ export function makeWindow(
   }
   const untilDay = format.format(now);
   if (resolution === "hour") {
-    const untilTimeMs = Math.floor(now.getTime() / 60_000) * 60_000;
-    const sinceTimeMs = untilTimeMs - 24 * HOUR_MS;
+    const dayStartMs = startOfCalendarDayMs(untilDay, timeZone);
+    // Include the current minute in the half-open [sinceTime, untilTime) window so today's
+    // activity is never clipped and midnight still produces the 00:00 bucket.
+    const untilTimeMs = Math.max(
+      dayStartMs + 60_000,
+      Math.floor(now.getTime() / 60_000) * 60_000 + 60_000,
+    );
+    // Cap span to 24h so older servers (MAX_HOURLY_WINDOW_MS = 24h) never reject DST 25h fall-back days.
+    const sinceTimeMs = Math.max(dayStartMs, untilTimeMs - 24 * HOUR_MS);
     const sinceTime = new Date(sinceTimeMs);
     const untilTime = new Date(untilTimeMs);
     return {
-      sinceDay: UsageDay.make(format.format(sinceTime)),
-      untilDay: UsageDay.make(format.format(untilTime)),
+      sinceDay: UsageDay.make(untilDay),
+      untilDay: UsageDay.make(untilDay),
       timeZone,
       resolution,
       sinceTime: sinceTime.toISOString(),

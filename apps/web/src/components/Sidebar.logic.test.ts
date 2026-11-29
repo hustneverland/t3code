@@ -24,6 +24,7 @@ import {
   resolveWorkingStartedAt,
   searchSidebarThreads,
   shouldRecedeSidebarThread,
+  shouldShowThreadUnreadDot,
   sortInboxThreadsByReturn,
   resolveSidebarDropTarget,
   sidebarMarkerId,
@@ -1783,6 +1784,22 @@ describe("resolveSidebarFolderDot", () => {
     expect(resolveSidebarFolderDot([idle, working])).toBe("working");
     expect(resolveSidebarFolderDot([working, unread])).toBe("unread");
     expect(resolveSidebarFolderDot([unread, limited])).toBe("attention");
+  });
+});
+
+describe("shouldShowThreadUnreadDot", () => {
+  it("shows a red dot for ready unread completions, woke threads, and attention/error states", () => {
+    expect(shouldShowThreadUnreadDot({ status: "ready", isUnread: true })).toBe(true);
+    expect(shouldShowThreadUnreadDot({ status: "ready", isUnread: false })).toBe(false);
+    expect(shouldShowThreadUnreadDot({ status: "ready", isUnread: false, isWoke: true })).toBe(
+      true,
+    );
+    expect(shouldShowThreadUnreadDot({ status: "working", isUnread: true })).toBe(false);
+    expect(shouldShowThreadUnreadDot({ status: "waiting", isUnread: true })).toBe(false);
+    expect(shouldShowThreadUnreadDot({ status: "preparing", isUnread: true })).toBe(false);
+    for (const status of ["approval", "input", "request", "failed", "limited"] as const) {
+      expect(shouldShowThreadUnreadDot({ status, isUnread: false })).toBe(true);
+    }
   });
 });
 

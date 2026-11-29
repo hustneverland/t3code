@@ -167,12 +167,25 @@ describe("hourly usage formatting", () => {
     expect(formatHourShort(instant, "UTC", false, "es")).toBe("18:00");
   });
 
-  it("builds an exact minute-aligned 24-hour request", () => {
-    const window = makeWindow(1, new Date("2026-08-11T12:37:42.123Z"), "hour");
+  it("builds a calendar-day today window at hourly resolution", () => {
+    const resolved = Intl.DateTimeFormat().resolvedOptions();
+    const resolvedOptions = vi
+      .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+      .mockReturnValue({ ...resolved, timeZone: "Asia/Shanghai" });
 
-    expect(window.resolution).toBe("hour");
-    expect(window.sinceTime).toBe("2026-08-10T12:37:00.000Z");
-    expect(window.untilTime).toBe("2026-08-11T12:37:00.000Z");
+    try {
+      // 2026-08-11 20:37:42+08:00
+      const window = makeWindow(1, new Date("2026-08-11T12:37:42.123Z"), "hour");
+
+      expect(window.resolution).toBe("hour");
+      expect(window.timeZone).toBe("Asia/Shanghai");
+      expect(window.sinceDay).toBe("2026-08-11");
+      expect(window.untilDay).toBe("2026-08-11");
+      expect(window.sinceTime).toBe("2026-08-10T16:00:00.000Z");
+      expect(window.untilTime).toBe("2026-08-11T12:38:00.000Z");
+    } finally {
+      resolvedOptions.mockRestore();
+    }
   });
 
   it("degrades an unknown resolved zone to UTC instead of crashing", () => {

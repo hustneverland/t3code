@@ -102,6 +102,7 @@ import {
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
   shouldRecedeSidebarThread,
+  shouldShowThreadUnreadDot,
   resolveWorkingStartedAt,
   useRetainedValue,
   withoutRemovedCheckout,
@@ -807,6 +808,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     wokeAtDate !== null &&
     (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
     thread.settledOverride !== "settled";
+  const showUnreadRedDot = shouldShowThreadUnreadDot({ status, isUnread, isWoke });
   const shouldRecede = shouldRecedeSidebarThread({
     status,
     isUnread,
@@ -1371,16 +1373,36 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           >
             {/* `contents` keeps one-line rows a single flex row. */}
             <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-              {inFolder ? null : (
-                <span
-                  className={cn(
-                    "flex shrink-0 items-center transition-opacity",
-                    (!props.isActive || variantAction === "unsettle") &&
-                      "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
-                  )}
-                >
-                  {props.project ? (
-                    <ProjectFavicon project={props.project} className="size-4" />
+              {inFolder ? (
+                showUnreadRedDot ? (
+                  <span
+                    aria-hidden
+                    data-testid="sidebar-unread-dot"
+                    className="size-2 shrink-0 rounded-full bg-destructive"
+                  />
+                ) : null
+              ) : (
+                <span className="relative inline-flex shrink-0 items-center">
+                  <span
+                    className={cn(
+                      "flex shrink-0 items-center transition-opacity",
+                      (!props.isActive || variantAction === "unsettle") &&
+                        "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
+                    )}
+                  >
+                    {props.project ? (
+                      <ProjectFavicon project={props.project} className="size-4" />
+                    ) : null}
+                  </span>
+                  {showUnreadRedDot ? (
+                    <span
+                      aria-hidden
+                      data-testid="sidebar-unread-dot"
+                      className={cn(
+                        "pointer-events-none size-2 rounded-full bg-destructive ring-1 ring-sidebar",
+                        props.project && "absolute -top-0.5 -right-0.5",
+                      )}
+                    />
                   ) : null}
                 </span>
               )}
@@ -1584,7 +1606,22 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             <div className="flex h-5 min-w-0 items-center gap-1.5">
               {draftIndicator}
               {props.project ? (
-                <ProjectFavicon project={props.project} className="size-4 shrink-0" />
+                <span className="relative inline-flex shrink-0 items-center">
+                  <ProjectFavicon project={props.project} className="size-4 shrink-0" />
+                  {showUnreadRedDot ? (
+                    <span
+                      aria-hidden
+                      data-testid="sidebar-unread-dot"
+                      className="pointer-events-none absolute -top-0.5 -right-0.5 size-2 rounded-full bg-destructive ring-1 ring-sidebar"
+                    />
+                  ) : null}
+                </span>
+              ) : showUnreadRedDot ? (
+                <span
+                  aria-hidden
+                  data-testid="sidebar-unread-dot"
+                  className="size-2 shrink-0 rounded-full bg-destructive"
+                />
               ) : null}
               {/* Left of the status slot, the pin would slide when hover swaps the
                 label for the wider row controls. */}

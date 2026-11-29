@@ -882,6 +882,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const workingLabel = STATUS_LABEL_BY_STATUS[status];
   const showsWoke = status === "ready" && props.wokeAt !== null;
+  const showUnreadRedDot =
+    isUnread ||
+    status === "approval" ||
+    status === "input" ||
+    status === "request" ||
+    status === "failed" ||
+    status === "limited" ||
+    showsWoke;
   const statusEntry =
     (status === "working" && workingLabel !== undefined && thread.goal?.status === "active"
       ? {
@@ -1391,7 +1399,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     <>
       <View className="flex-row items-start gap-2">
         {props.project ? (
-          <View className="justify-center" style={{ height: titleLineHeight }}>
+          <View className="relative justify-center" style={{ height: titleLineHeight }}>
             <ProjectFavicon
               environmentId={thread.environmentId}
               faviconPath={props.project.faviconPath}
@@ -1399,6 +1407,34 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               size={projectIconSize}
               projectTitle={props.project.title}
               workspaceRoot={props.project.workspaceRoot}
+            />
+            {showUnreadRedDot ? (
+              <View
+                testID="thread-unread-red-dot"
+                pointerEvents="none"
+                className="bg-destructive"
+                style={{
+                  position: "absolute",
+                  top: Math.max(0, (titleLineHeight - projectIconSize) / 2 - 2),
+                  right: -2,
+                  width: 8,
+                  height: 8,
+                  borderRadius: 4,
+                }}
+              />
+            ) : null}
+          </View>
+        ) : showUnreadRedDot ? (
+          <View className="justify-center" style={{ height: titleLineHeight }}>
+            <View
+              testID="thread-unread-red-dot"
+              pointerEvents="none"
+              className="bg-destructive"
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 4,
+              }}
             />
           </View>
         ) : null}

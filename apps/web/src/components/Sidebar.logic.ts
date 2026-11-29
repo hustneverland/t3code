@@ -956,6 +956,25 @@ export function shouldRecedeSidebarThread(input: {
   return false;
 }
 
+/** Whether a thread row or collapsed project folder should surface an unread/attention red indicator. */
+export function shouldShowThreadUnreadDot(input: {
+  status: SidebarThreadStatus;
+  isUnread: boolean;
+  isWoke?: boolean;
+}): boolean {
+  if (
+    input.status === "approval" ||
+    input.status === "input" ||
+    input.status === "request" ||
+    input.status === "failed" ||
+    input.status === "limited" ||
+    input.isWoke === true
+  ) {
+    return true;
+  }
+  return input.status === "ready" && input.isUnread;
+}
+
 type SidebarThreadStatusInput = Pick<
   SidebarThreadSummary,
   | "hasPendingApprovals"
