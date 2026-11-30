@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createPackageWithOptions, extractFile } from "@electron/asar";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -552,6 +552,69 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "wires scripts/sign-macos.ts for personal macOS builds when a personal identity is set",
+    () =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          vi.stubEnv("T3CODE_DESKTOP_APP_NAME", "星野");
+          vi.stubEnv("T3CODE_DESKTOP_EXECUTABLE_NAME", "Xingye");
+        }),
+        () =>
+          Effect.gen(function* () {
+            const adHoc = yield* createBuildConfig(
+              "mac",
+              "dmg",
+              "0.1.12",
+              false,
+              false,
+              undefined,
+              undefined,
+            ).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))));
+            const adHocMac = adHoc.mac as {
+              identity?: string;
+              hardenedRuntime?: boolean;
+              sign?: string;
+            };
+            assert.equal(adHocMac.identity, "-");
+            assert.equal(adHocMac.hardenedRuntime, false);
+            assert.isUndefined(adHocMac.sign);
+
+            const selfSigned = yield* createBuildConfig(
+              "mac",
+              "dmg",
+              "0.1.12",
+              false,
+              false,
+              undefined,
+              undefined,
+            ).pipe(
+              Effect.provide(
+                ConfigProvider.layer(
+                  ConfigProvider.fromEnv({
+                    env: {
+                      T3CODE_PERSONAL_MAC_SIGN_IDENTITY: "F588E81F19CD50359144E24C50728EA2CE0EBCA4",
+                    },
+                  }),
+                ),
+              ),
+            );
+            const selfSignedMac = selfSigned.mac as {
+              identity?: string;
+              hardenedRuntime?: boolean;
+              sign?: string;
+            };
+            assert.equal(selfSignedMac.identity, "-");
+            assert.equal(selfSignedMac.hardenedRuntime, false);
+            assert.isTrue(selfSignedMac.sign?.endsWith("scripts/sign-macos.ts"));
+          }),
+        () =>
+          Effect.sync(() => {
+            vi.unstubAllEnvs();
+          }),
+      ),
   );
 
   it.effect("names the Electron window class in the Linux desktop entry", () =>

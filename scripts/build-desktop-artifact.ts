@@ -2898,6 +2898,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   }
 
   const personalBrand = resolveDesktopPersonalBrand();
+  const personalMacSignIdentity = Option.getOrUndefined(
+    yield* Config.String("T3CODE_PERSONAL_MAC_SIGN_IDENTITY").pipe(Config.option),
+  )?.trim();
 
   if (platform === "mac") {
     const path = yield* Path.Path;
@@ -2905,9 +2908,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
-      // Without a Developer ID, a personal build is signed ad hoc so the bundle has one identity
-      // and Gatekeeper offers "Open Anyway" in place of "damaged". The hardened runtime would
-      // reject Electron's frameworks under an ad hoc signature.
+      // Without a Developer ID, a personal build uses identity "-" so electron-builder skips
+      // Apple identity discovery; scripts/sign-macos.ts swaps in T3CODE_PERSONAL_MAC_SIGN_IDENTITY
+      // when configured so TCC permissions persist across updates.
       ...(personalBrand && !signed ? { identity: "-", hardenedRuntime: false } : {}),
       category: "public.app-category.developer-tools",
       extendInfo: {
@@ -2953,7 +2956,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           role: "Viewer",
         },
       ],
-      ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
+      ...(signed || (personalBrand && personalMacSignIdentity)
+        ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") }
+        : {}),
       ...(macPasskeySigning
         ? {
             entitlements: macPasskeySigning.entitlementsPath,
