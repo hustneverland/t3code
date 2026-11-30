@@ -240,6 +240,7 @@ export interface CommandPaletteGroup {
   readonly value: string;
   readonly label: string;
   readonly items: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>;
+  readonly expanded?: boolean;
 }
 
 export interface CommandPaletteView {
@@ -297,6 +298,7 @@ export type CommandPaletteRow =
       readonly key: string;
       readonly label: string;
       readonly first: boolean;
+      readonly disclosure?: { readonly groupValue: string; readonly expanded: boolean };
     }
   | {
       readonly kind: "item";
@@ -316,6 +318,9 @@ export function buildCommandPaletteRows(groups: ReadonlyArray<CommandPaletteGrou
         key: `group:${group.value}`,
         label: group.label,
         first: rows.length === 0,
+        ...(group.expanded === undefined
+          ? {}
+          : { disclosure: { groupValue: group.value, expanded: group.expanded } }),
       });
     }
     for (const item of group.items) {

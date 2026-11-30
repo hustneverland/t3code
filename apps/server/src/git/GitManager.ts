@@ -100,6 +100,7 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import type { ChangeRequest } from "@t3tools/contracts";
+import { FORGE_FEATURES_ENABLED } from "@t3tools/shared/forgeFeatures";
 
 export interface GitActionProgressReporter {
   readonly publish: (event: GitActionProgressEvent) => Effect.Effect<void, never>;
@@ -1697,7 +1698,8 @@ export const make = Effect.gen(function* () {
     }
 
     const { pr, headSha } =
-      details.branch !== null && details.hasPrimaryRemote
+      // Without forge features, git status never asks the forge about the branch's pull request.
+      FORGE_FEATURES_ENABLED && details.branch !== null && details.hasPrimaryRemote
         ? yield* lookupStatusPr(
             cwd,
             {

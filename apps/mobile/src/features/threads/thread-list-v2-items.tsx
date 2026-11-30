@@ -1117,7 +1117,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ],
   );
   const menuActions = useMemo<MenuAction[]>(() => {
-    const nested = Platform.OS === "ios";
+    const platform = Platform.OS === "ios" ? "ios" : "android";
     const localized = (action: MenuAction): MenuAction => ({ ...action, title: m(action.title) });
     const direct: MenuAction[] = [
       ...(thread.branch
@@ -1138,7 +1138,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (snoozedRow) {
       return layoutThreadListV2RowMenuActions(
         {
-          nested,
+          platform,
           direct: [...direct, localized(SNOOZED_MENU_ACTIONS[0]!)],
           reorder: [],
           pin: [],
@@ -1155,7 +1155,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (!props.settlementSupported) {
       return layoutThreadListV2RowMenuActions(
         {
-          nested,
+          platform,
           direct: [...direct, localized(LEGACY_MENU_ACTIONS[0]!)],
           reorder: reorderMenuItems,
           pin: pinMenuItems,
@@ -1167,7 +1167,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (canUnsettle) {
       return layoutThreadListV2RowMenuActions(
         {
-          nested,
+          platform,
           direct: [...direct, localized(SLIM_MENU_ACTIONS[0]!)],
           reorder: reorderMenuItems.filter(
             (action) => action.id !== "move-up" && action.id !== "move-down",
@@ -1185,7 +1185,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     }
     return layoutThreadListV2RowMenuActions(
       {
-        nested,
+        platform,
         direct: [
           ...direct,
           localized(CARD_MENU_ACTIONS[0]!),
@@ -1808,6 +1808,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         {(close) => (
           <Menu
             accessibilityLabel={rowAccessibilityLabel}
+            heading={{
+              title: thread.title,
+              ...(props.environmentLabel ? { subtitle: props.environmentLabel } : {}),
+            }}
             actions={
               triageOnly
                 ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))

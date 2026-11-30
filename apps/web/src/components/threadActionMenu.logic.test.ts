@@ -27,6 +27,49 @@ const baseState: ThreadActionMenuState = {
 };
 
 describe("buildThreadActionMenuItems", () => {
+  it("names the thread, keeps frequent actions in reach and tucks the rest under More", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      heading: { title: "Fix the sidebar", detail: "Mac mini" },
+    });
+    expect(items[0]).toEqual({
+      id: "thread-label",
+      label: "Fix the sidebar",
+      detail: "Mac mini",
+      header: true,
+    });
+    expect(
+      items.map((item) => `${item.separatorBefore ? "| " : ""}${item.id}: ${item.label}`),
+    ).toEqual([
+      "thread-label: Fix the sidebar",
+      "| pin: Pin",
+      "settle: Settle",
+      "snooze: Snooze",
+      "| rename: Rename",
+      "copy: Copy",
+      "more: More",
+      "| delete: Delete",
+    ]);
+    expect(
+      items
+        .find((item) => item.id === "more")
+        ?.children?.map((item) => `${item.id}: ${item.label}`),
+    ).toEqual([
+      "regenerate-title: Regenerate title",
+      "mark-unread: Mark unread",
+      "auto-settle: Auto-settle behavior",
+      "project-settings: Project settings",
+      "archive: Archive",
+    ]);
+    expect(items.every((item) => item.header || item.icon)).toBe(true);
+  });
+
+  it("keeps the full labels where no heading names the thread", () => {
+    expect(buildThreadActionMenuItems(baseState).map((item) => item.label)).toEqual(
+      expect.arrayContaining(["Pin thread", "Settle thread", "Rename thread", "Archive thread"]),
+    );
+  });
+
   it.each([false, true])(
     "disables both lifecycle directions without permission (reversed: %s)",
     (reversed) => {

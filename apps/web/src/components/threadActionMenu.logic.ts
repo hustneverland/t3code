@@ -5,6 +5,8 @@ import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
+  | "thread-label"
+  | "more"
   | "find"
   | "new-thread-on-branch"
   | "filter-by-project"
@@ -94,6 +96,8 @@ export function buildDraftActionMenuItems(
 }
 
 export interface ThreadActionMenuState {
+  /** Names the thread above its actions. The menu then drops "thread" from its labels and tucks rare actions under More. */
+  readonly heading?: { readonly title: string; readonly detail?: string };
   readonly canOperate: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
@@ -132,6 +136,8 @@ export interface ThreadActionMenuState {
 /** Local navigation, read markers, and copying remain available to read-only clients. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
+    "thread-label",
+    "more",
     "find",
     "new-thread-on-branch",
     "project-settings",
@@ -159,6 +165,7 @@ export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
   resolve: MessageResolver = m,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  const named = state.heading !== undefined;
   const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
@@ -175,8 +182,20 @@ export function buildThreadActionMenuItems(
     ...(state.supports.pinning
       ? [
           state.isPinned
-            ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
-            : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
+            ? {
+                id: "unpin" as const,
+                label: named
+                  ? resolve(msg("Unpin", { $context: "verb, unpin the thread" }))
+                  : resolve(msg("Unpin thread")),
+                icon: "pin-off",
+              }
+            : {
+                id: "pin" as const,
+                label: named
+                  ? resolve(msg("Pin", { $context: "verb, pin the thread" }))
+                  : resolve(msg("Pin thread")),
+                icon: "pin",
+              },
         ]
       : []),
     ...(state.supports.settlement
@@ -184,16 +203,30 @@ export function buildThreadActionMenuItems(
           state.isSettled
             ? {
                 id: "unsettle" as const,
-                label: resolve(msg("Un-settle thread")),
+                label: named
+                  ? resolve(msg("Un-settle", { $context: "verb, un-settle the thread" }))
+                  : resolve(msg("Un-settle thread")),
                 icon: "circle-check",
               }
-            : { id: "settle" as const, label: resolve(msg("Settle thread")), icon: "circle-check" },
+            : {
+                id: "settle" as const,
+                label: named
+                  ? resolve(msg("Settle", { $context: "verb, settle the thread" }))
+                  : resolve(msg("Settle thread")),
+                icon: "circle-check",
+              },
         ]
       : []),
     ...(state.supports.snooze
       ? [
           state.isSnoozed
-            ? { id: "unsnooze" as const, label: resolve(msg("Wake thread")), icon: "clock" }
+            ? {
+                id: "unsnooze" as const,
+                label: named
+                  ? resolve(msg("Wake", { $context: "verb, wake the snoozed thread" }))
+                  : resolve(msg("Wake thread")),
+                icon: "clock",
+              }
             : {
                 id: "snooze" as const,
                 label: resolve(msg("Snooze", { $context: "verb, snooze the thread" })),
@@ -216,7 +249,9 @@ export function buildThreadActionMenuItems(
       : []),
     {
       id: "rename",
-      label: resolve(msg("Rename thread")),
+      label: named
+        ? resolve(msg("Rename", { $context: "verb, rename the thread" }))
+        : resolve(msg("Rename thread")),
       icon: "pencil",
       disabled: state.canRename === false,
       separatorBefore: true,
@@ -312,7 +347,9 @@ export function buildThreadActionMenuItems(
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
     {
       id: "archive",
-      label: resolve(msg("Archive thread")),
+      label: named
+        ? resolve(msg("Archive", { $context: "verb, archive the thread" }))
+        : resolve(msg("Archive thread")),
       icon: "archive",
       disabled: state.isRunning,
       separatorBefore: true,
@@ -324,7 +361,7 @@ export function buildThreadActionMenuItems(
       icon: "trash",
     },
   ];
-  return state.canOperate
+  const allowedItems = state.canOperate
     ? items
     : items.map((item) =>
         threadActionRequiresOperate(item.id) &&
@@ -338,4 +375,38 @@ export function buildThreadActionMenuItems(
             }
           : item,
       );
+  if (!state.heading) return allowedItems;
+
+  const pick = (...ids: ReadonlyArray<ThreadActionMenuId>) =>
+    allowedItems
+      .filter((item) => ids.includes(item.id))
+      .map((item, index) => ({ ...item, separatorBefore: index === 0 }));
+  const triage = pick("pin", "unpin", "settle", "unsettle", "snooze", "unsnooze");
+  const edit = pick("rename", "copy");
+  const shown = new Set([...triage, ...edit].map((item) => item.id));
+  const more = allowedItems.filter((item) => !shown.has(item.id) && item.id !== "delete");
+  return [
+    {
+      id: "thread-label",
+      label: state.heading.title,
+      ...(state.heading.detail ? { detail: state.heading.detail } : {}),
+      header: true,
+    },
+    ...triage,
+    ...edit,
+    ...(more.length > 0
+      ? [
+          {
+            id: "more" as const,
+            label: resolve(msg("More", { $context: "menu that holds more thread actions" })),
+            icon: "ellipsis",
+            separatorBefore: edit.length === 0,
+            children: more,
+          },
+        ]
+      : []),
+    ...allowedItems
+      .filter((item) => item.id === "delete")
+      .map((item) => ({ ...item, separatorBefore: true })),
+  ];
 }

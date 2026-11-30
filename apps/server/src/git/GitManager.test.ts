@@ -23,7 +23,10 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ChildProcessSpawner } from "effect/process";
-import { expect } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
+
+// These cases cover forge features, which this fork ships switched off.
+vi.mock("@t3tools/shared/forgeFeatures", () => ({ FORGE_FEATURES_ENABLED: true }));
 import type {
   ChangeRequest,
   GitActionProgressEvent,

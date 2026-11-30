@@ -3,6 +3,7 @@ import type {
   ThreadId,
   ThreadPullRequestKey,
 } from "@t3tools/contracts";
+import { FORGE_FEATURES_ENABLED } from "@t3tools/shared/forgeFeatures";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { normalizeThreadPullRequestKey } from "./threadPullRequests.ts";
 
@@ -10,7 +11,7 @@ import { normalizeThreadPullRequestKey } from "./threadPullRequests.ts";
 export function threadPullRequestLinkMode(
   capabilities: ExecutionEnvironmentCapabilities | null | undefined,
 ) {
-  return capabilities ? ("multiple" as const) : ("unsupported" as const);
+  return capabilities && FORGE_FEATURES_ENABLED ? ("multiple" as const) : ("unsupported" as const);
 }
 
 /** The server refuses new watches on settled, archived, and subagent threads. */

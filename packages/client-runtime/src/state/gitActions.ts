@@ -4,6 +4,7 @@ import type {
   VcsStatusResult,
 } from "@t3tools/contracts";
 import { type ChangeRequestTerminology, sourceControlClients } from "../sourceControlClients.ts";
+import { FORGE_FEATURES_ENABLED } from "@t3tools/shared/forgeFeatures";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
@@ -99,22 +100,28 @@ export function buildMenuItems(
       kind: "open_dialog",
       dialogAction: "push",
     },
-    hasOpenPr
-      ? {
-          id: "pr",
-          label: resolve(msg("View {shortLabel}", { shortLabel: terminology.shortLabel })),
-          disabled: !canOpenPr,
-          icon: "pr",
-          kind: "open_pr",
-        }
-      : {
-          id: "pr",
-          label: resolve(msg("Create {shortLabel}", { shortLabel: terminology.shortLabel })),
-          disabled: !canCreatePr,
-          icon: "pr",
-          kind: "open_dialog",
-          dialogAction: "create_pr",
-        },
+    ...(!FORGE_FEATURES_ENABLED
+      ? []
+      : hasOpenPr
+        ? [
+            {
+              id: "pr" as const,
+              label: resolve(msg("View {shortLabel}", { shortLabel: terminology.shortLabel })),
+              disabled: !canOpenPr,
+              icon: "pr" as const,
+              kind: "open_pr" as const,
+            },
+          ]
+        : [
+            {
+              id: "pr" as const,
+              label: resolve(msg("Create {shortLabel}", { shortLabel: terminology.shortLabel })),
+              disabled: !canCreatePr,
+              icon: "pr" as const,
+              kind: "open_dialog" as const,
+              dialogAction: "create_pr" as const,
+            },
+          ]),
   ];
 }
 
@@ -151,6 +158,8 @@ export function resolveQuickAction(
   const isBehind = gitStatus.behindCount > 0;
   const isDiverged = isAhead && isBehind;
   const terminology = changeRequestTerminologyFor(gitStatus);
+  // Without forge features every branch pushes directly, as the default branch does.
+  const pushesDirectly = isDefaultBranch || !FORGE_FEATURES_ENABLED;
 
   if (!hasBranch) {
     return {
@@ -178,7 +187,7 @@ export function resolveQuickAction(
         action: "commit",
       };
     }
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || pushesDirectly) {
       return {
         label: resolve(msg("Commit & push")),
         disabled: false,
@@ -233,7 +242,7 @@ export function resolveQuickAction(
         hint: resolve(msg("No local commits to push.")),
       };
     }
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || pushesDirectly) {
       return {
         label: resolve(msg("Push", { $context: "verb, git action" })),
         disabled: false,
@@ -267,7 +276,7 @@ export function resolveQuickAction(
   }
 
   if (isAhead) {
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || pushesDirectly) {
       return {
         label: resolve(msg("Push", { $context: "verb, git action" })),
         disabled: false,
@@ -283,7 +292,7 @@ export function resolveQuickAction(
     };
   }
 
-  if (hasOpenPr && gitStatus.hasUpstream) {
+  if (FORGE_FEATURES_ENABLED && hasOpenPr && gitStatus.hasUpstream) {
     return {
       label: resolve(msg("View {shortLabel}", { shortLabel: terminology.shortLabel })),
       disabled: false,
@@ -291,7 +300,7 @@ export function resolveQuickAction(
     };
   }
 
-  if (hasDefaultBranchDelta && !isDefaultBranch) {
+  if (hasDefaultBranchDelta && !pushesDirectly) {
     return {
       label: resolve(msg("Create {shortLabel}", { shortLabel: terminology.shortLabel })),
       disabled: false,

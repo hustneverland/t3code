@@ -35,6 +35,11 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     },
     { tag: "path", attrs: { d: "m15 5 4 4" } },
   ],
+  ellipsis: [
+    { tag: "circle", attrs: { cx: "12", cy: "12", r: "1" } },
+    { tag: "circle", attrs: { cx: "19", cy: "12", r: "1" } },
+    { tag: "circle", attrs: { cx: "5", cy: "12", r: "1" } },
+  ],
   copy: [
     { tag: "rect", attrs: { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" } },
     { tag: "path", attrs: { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" } },
@@ -420,9 +425,32 @@ export function showContextMenuFallback<T extends string>(
         }
 
         if (item.header === true) {
+          // Capped so a long title truncates instead of setting the menu's width.
           const header = document.createElement("div");
-          header.className = "px-2 py-1.5 font-medium text-muted-foreground text-xs";
-          header.textContent = item.label;
+          header.className = "max-w-64 px-2 pt-1.5 pb-1";
+          header.style.cssText = "max-width:16rem;padding:0.375rem 0.5rem 0.25rem;";
+          header.dataset.contextMenuHeader = "true";
+          menu.style.minWidth = "11rem";
+          const title = document.createElement("div");
+          title.className = "truncate font-medium text-foreground text-sm sm:text-[0.8125rem]";
+          title.style.cssText =
+            "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--contrast-foreground);font-family:var(--font-sans,system-ui,sans-serif);font-size:0.8125rem;font-weight:500;line-height:1.25rem;";
+          title.textContent = item.label;
+          header.appendChild(title);
+          if (item.detail) {
+            const detail = document.createElement("div");
+            detail.className = "truncate text-muted-foreground text-xs";
+            detail.style.cssText =
+              "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--contrast-muted-foreground);font-family:var(--font-sans,system-ui,sans-serif);font-size:0.75rem;line-height:1rem;";
+            detail.textContent = item.detail;
+            header.appendChild(detail);
+          }
+          if (level === 0 && inner.children.length === 0) {
+            menu.setAttribute(
+              "aria-label",
+              item.detail ? `${item.label}, ${item.detail}` : item.label,
+            );
+          }
           inner.appendChild(header);
           continue;
         }

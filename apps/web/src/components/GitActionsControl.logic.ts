@@ -6,6 +6,7 @@ import type {
   VcsStatusResult,
 } from "@t3tools/contracts";
 import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
+import { FORGE_FEATURES_ENABLED } from "@t3tools/shared/forgeFeatures";
 import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -173,7 +174,7 @@ export function buildMenuItems(
     dialogAction: "push",
   };
 
-  if (hasOpenPr) {
+  if (hasOpenPr || !FORGE_FEATURES_ENABLED) {
     return [commitItem, pushItem];
   }
 
@@ -328,6 +329,8 @@ export function resolveQuickAction(
   const isBehind = gitStatus.behindCount > 0;
   const isDiverged = isAhead && isBehind;
   const terminology = changeRequestTerminologyFor(gitStatus);
+  // Without forge features every ref pushes directly, as the default ref does.
+  const pushesDirectly = isDefaultRef || !FORGE_FEATURES_ENABLED;
 
   if (!hasBranch) {
     return {
@@ -352,7 +355,7 @@ export function resolveQuickAction(
         action: "commit",
       };
     }
-    if (hasOpenPr || isDefaultRef) {
+    if (hasOpenPr || pushesDirectly) {
       return {
         label: resolve(msg("Commit & push")),
         disabled: false,
@@ -396,7 +399,7 @@ export function resolveQuickAction(
         hint: resolve(msg("No local commits to push.")),
       };
     }
-    if (hasOpenPr || isDefaultRef) {
+    if (hasOpenPr || pushesDirectly) {
       return {
         label: resolve(msg("Push", { $context: "verb, git action" })),
         disabled: false,
@@ -434,7 +437,7 @@ export function resolveQuickAction(
   }
 
   if (isAhead) {
-    if (hasOpenPr || isDefaultRef) {
+    if (hasOpenPr || pushesDirectly) {
       return {
         label: resolve(msg("Push", { $context: "verb, git action" })),
         disabled: false,
@@ -463,7 +466,7 @@ export function resolveQuickAction(
     };
   }
 
-  if (hasDefaultBranchDelta && !isDefaultRef) {
+  if (hasDefaultBranchDelta && !pushesDirectly) {
     return {
       label: resolve(
         msg("Create {term, select, mr {MR} cr {change request} other {PR}}", {

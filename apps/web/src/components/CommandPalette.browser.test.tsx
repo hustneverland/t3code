@@ -290,6 +290,84 @@ describe("CommandPalette open intents", () => {
     );
   });
 
+  it("lists both machines for the same repository and opens the chosen copy", async () => {
+    const repositoryIdentity = {
+      canonicalKey: "github.com/example/acme",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example/acme.git",
+      },
+    };
+    const local = { ...makeProject("acme"), repositoryIdentity };
+    const remote = {
+      ...local,
+      environmentId: EnvironmentId.make("remote"),
+      workspaceRoot: "/remote/acme",
+    };
+    setup({
+      projects: [local, remote],
+      activeThread: makeThreadFixture({ environmentId: local.environmentId, projectId: local.id }),
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in" });
+    const choices = page.getByRole("option", { name: /acme/i });
+    await expect.element(choices.nth(0)).toMatchTextContent("/work/acme");
+    await expect.element(choices.nth(1)).toMatchTextContent("/remote/acme");
+    await choices.nth(1).click();
+
+    await vi.waitFor(() =>
+      expect(entities.handleNewThread).toHaveBeenCalledWith(
+        { environmentId: remote.environmentId, projectId: remote.id },
+        { environmentSelection: "manual" },
+      ),
+    );
+  });
+
+  it("folds one environment at a time and searches folded projects", async () => {
+    const local = makeProject("local-app");
+    const remote = { ...makeProject("remote-app"), environmentId: EnvironmentId.make("remote") };
+    setup({ projects: [local, remote] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in" });
+    const search = page.getByPlaceholder("Search...");
+    const localHeading = page.getByRole("button", { name: "local", exact: true });
+    const remoteHeading = page.getByRole("button", { name: "remote", exact: true });
+    const localProject = page.getByRole("option", { name: /local-app/ });
+    const remoteProject = page.getByRole("option", { name: /remote-app/ });
+    await expect.element(localHeading).toHaveAttribute("aria-expanded", "true");
+    await localHeading.click();
+    await expect.element(localHeading).toHaveAttribute("aria-expanded", "false");
+    await expect.element(localProject).not.toBeInTheDocument();
+    await expect.element(remoteProject).toBeVisible();
+    await expect.element(search).toHaveFocus();
+
+    await remoteHeading.click();
+    await expect.element(remoteProject).not.toBeInTheDocument();
+    await remoteHeading.click();
+    await expect.element(remoteProject).toBeVisible();
+
+    await userEvent.fill(search, "local-app");
+    await expect.element(localProject).toBeVisible();
+    await userEvent.fill(search, "");
+    await expect.element(localHeading).toHaveAttribute("aria-expanded", "false");
+    await expect.element(localProject).not.toBeInTheDocument();
+    await localHeading.click();
+    await expect.element(localProject).toBeVisible();
+
+    await localHeading.click();
+    await expect.element(localProject).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(entities.handleNewThread).toHaveBeenCalledExactlyOnceWith({
+        environmentId: remote.environmentId,
+        projectId: remote.id,
+      }),
+    );
+  });
+
   it("numbers filtered New thread in... rows from 1 and jumps to them", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     setup({ projects: [makeProject("server"), makeProject("lima")] });

@@ -25,6 +25,7 @@ import {
   CommandShortcut,
 } from "./ui/command";
 import { getVirtualizedScrollFadeClassName } from "./ui/scroll-area";
+import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { SearchMatchHintLine, ThreadSearchMatchExcerpt } from "./ThreadSearchMatch";
 
@@ -100,6 +101,7 @@ export function scrollCommandPaletteRowIntoView(
 interface CommandPaletteVirtualizedResultsProps extends Omit<CommandPaletteResultsProps, "groups"> {
   rows: ReadonlyArray<CommandPaletteRow>;
   listRef: RefObject<LegendListRef | null>;
+  onToggleGroup?: (groupValue: string) => void;
 }
 
 /** Pass flat items with virtualized to Command, scroll highlights via listRef, and handle Enter for
@@ -134,7 +136,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
         renderItem={({ item: row }) =>
           row.kind === "label" ? (
             <div className={row.first ? undefined : "pt-1.5"}>
-              <CommandListHeading>{row.label}</CommandListHeading>
+              <CommandPaletteGroupHeading row={row} onToggleGroup={props.onToggleGroup} />
             </div>
           ) : row.itemIndex === null ? (
             <DisabledCommandPaletteResultRow item={row.item} />
@@ -162,6 +164,27 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
         )}
       />
     </CommandListVirtualized>
+  );
+}
+
+function CommandPaletteGroupHeading(props: {
+  row: Extract<CommandPaletteRow, { kind: "label" }>;
+  onToggleGroup: ((groupValue: string) => void) | undefined;
+}) {
+  const { row, onToggleGroup } = props;
+  const { disclosure } = row;
+  if (!disclosure || !onToggleGroup) {
+    return <CommandListHeading>{row.label}</CommandListHeading>;
+  }
+  return (
+    <CollapsibleSectionHeader
+      data-slot="command-group-label"
+      expanded={disclosure.expanded}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => onToggleGroup(disclosure.groupValue)}
+    >
+      {row.label}
+    </CollapsibleSectionHeader>
   );
 }
 
