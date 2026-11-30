@@ -1,3 +1,5 @@
+import { FORGE_FEATURES_ENABLED } from "./forgeFeatures.ts";
+
 import { parseMarkdownFileLink } from "./markdownLinks.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
@@ -91,7 +93,7 @@ export function isCurrencyAmountQuery(query: string): boolean {
 }
 
 export function detectComposerPullRequestTrigger(token: string, cursor: number) {
-  if (/^[@\p{Sc}]/u.test(token)) return null;
+  if (!FORGE_FEATURES_ENABLED || /^[@\p{Sc}]/u.test(token)) return null;
   const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{N}_-]*)?$/u.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";

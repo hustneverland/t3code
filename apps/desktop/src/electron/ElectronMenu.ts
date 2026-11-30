@@ -62,6 +62,47 @@ export class ElectronMenu extends Context.Service<
   }
 >()("@t3tools/desktop/electron/ElectronMenu") {}
 
+// A native menu grows as wide as its longest label, so a long title must not set the width.
+// East Asian glyphs take about two Latin columns.
+const HEADING_COLUMNS = 44;
+
+function truncateHeading(label: string): string {
+  let columns = 0;
+  let end = 0;
+  for (const glyph of label) {
+    columns += (glyph.codePointAt(0) ?? 0) > 0x2e7f ? 2 : 1;
+    if (columns > HEADING_COLUMNS) return `${label.slice(0, end).trimEnd()}…`;
+    end += glyph.length;
+  }
+  return label;
+}
+
+// The renderer names icons after its own SVG set; macOS menus draw the matching SF Symbol.
+const MENU_SYMBOLS: Readonly<Record<string, string>> = {
+  archive: "archivebox",
+  "circle-check": "checkmark.circle",
+  clock: "clock",
+  copy: "doc.on.doc",
+  ellipsis: "ellipsis.circle",
+  folder: "folder",
+  "folder-plus": "folder.badge.plus",
+  "folder-tree": "line.3.horizontal.decrease",
+  "git-branch": "arrow.triangle.branch",
+  hash: "number",
+  "mail-open": "envelope.badge",
+  "message-square": "bubble.left",
+  "message-square-plus": "plus.bubble",
+  pencil: "pencil",
+  pin: "pin",
+  "pin-off": "pin.slash",
+  "refresh-cw": "arrow.clockwise",
+  settings: "gearshape",
+  "text-search": "text.magnifyingglass",
+  timer: "timer",
+  trash: "trash",
+  "user-plus": "person.badge.plus",
+};
+
 function normalizeContextMenuItems(source: readonly ContextMenuItem[]): ContextMenuItem[] {
   const normalizedItems: ContextMenuItem[] = [];
 
@@ -70,21 +111,26 @@ function normalizeContextMenuItems(source: readonly ContextMenuItem[]): ContextM
       continue;
     }
 
-    // Native menus cannot display the web fallback's decorative headers.
+    const hasDetail = typeof sourceItem.detail === "string" && sourceItem.detail.length > 0;
     if (sourceItem.header === true) {
+      normalizedItems.push({
+        id: sourceItem.id,
+        label: truncateHeading(
+          hasDetail ? `${sourceItem.label} · ${sourceItem.detail}` : sourceItem.label,
+        ),
+        header: true,
+      });
       continue;
     }
 
     const normalizedItem: ContextMenuItem = {
       id: sourceItem.id,
-      label:
-        typeof sourceItem.detail === "string" && sourceItem.detail.length > 0
-          ? `${sourceItem.label} (${sourceItem.detail})`
-          : sourceItem.label,
+      label: hasDetail ? `${sourceItem.label} (${sourceItem.detail})` : sourceItem.label,
       destructive: sourceItem.destructive === true,
       disabled: sourceItem.disabled === true,
       ...(sourceItem.separatorBefore === true ? { separatorBefore: true } : {}),
       ...(typeof sourceItem.checked === "boolean" ? { checked: sourceItem.checked } : {}),
+      ...(typeof sourceItem.icon === "string" ? { icon: sourceItem.icon } : {}),
       ...(typeof sourceItem.iconImage === "string" ? { iconImage: sourceItem.iconImage } : {}),
     };
 
@@ -129,28 +175,27 @@ function menuIconImage(dataUrl: string): Option.Option<Electron.NativeImage> {
 /** @public */
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
-  let destructiveMenuIconCache: Option.Option<Electron.NativeImage> | undefined;
+  const menuSymbolCache = new Map<string, Option.Option<Electron.NativeImage>>();
 
-  const getDestructiveMenuIcon = (): Option.Option<Electron.NativeImage> => {
-    if (platform !== "darwin") {
+  const getMenuSymbol = (icon: string): Option.Option<Electron.NativeImage> => {
+    const symbol = MENU_SYMBOLS[icon];
+    if (platform !== "darwin" || symbol === undefined) {
       return Option.none();
     }
-    if (destructiveMenuIconCache !== undefined) {
-      return destructiveMenuIconCache;
+    const cached = menuSymbolCache.get(symbol);
+    if (cached !== undefined) {
+      return cached;
     }
 
+    let image: Option.Option<Electron.NativeImage>;
     try {
-      const icon = Electron.nativeImage.createFromNamedImage("trash").resize({
-        width: 12,
-        height: 12,
-      });
-      icon.setTemplateImage(true);
-      destructiveMenuIconCache = icon.isEmpty() ? Option.none() : Option.some(icon);
+      const created = Electron.nativeImage.createMenuSymbol(symbol);
+      image = created.isEmpty() ? Option.none() : Option.some(created);
     } catch {
-      destructiveMenuIconCache = Option.none();
+      image = Option.none();
     }
-
-    return destructiveMenuIconCache;
+    menuSymbolCache.set(symbol, image);
+    return image;
   };
 
   const buildTemplate = (
@@ -161,11 +206,23 @@ export const make = Effect.gen(function* () {
     let hasInsertedDestructiveSeparator = false;
     let sectionStartedByExplicitSeparator = false;
     const appendSeparator = () => {
-      if (template.length === 0 || template.at(-1)?.type === "separator") return;
+      const previous = template.at(-1)?.type;
+      // A section header already sets its group apart.
+      if (template.length === 0 || previous === "separator" || previous === "header") return;
       template.push({ type: "separator" });
     };
 
     for (const item of entries) {
+      if (item.header) {
+        appendSeparator();
+        // Section headers need macOS 14; elsewhere a disabled row still names the target.
+        template.push({
+          ...(platform === "darwin" ? { type: "header" as const } : {}),
+          label: item.label.replaceAll("&", "&&"),
+          enabled: false,
+        });
+        continue;
+      }
       if (item.separatorBefore) {
         appendSeparator();
         sectionStartedByExplicitSeparator = true;
@@ -197,11 +254,14 @@ export const make = Effect.gen(function* () {
           itemOption.icon = image.value;
         }
       }
-      if (item.destructive && (!item.children || item.children.length === 0)) {
-        const destructiveIcon = getDestructiveMenuIcon();
-        if (Option.isSome(destructiveIcon)) {
-          itemOption.icon = destructiveIcon.value;
-        }
+      const symbol =
+        item.destructive && (!item.children || item.children.length === 0)
+          ? getMenuSymbol("trash")
+          : item.iconImage === undefined && item.icon !== undefined
+            ? getMenuSymbol(item.icon)
+            : Option.none();
+      if (Option.isSome(symbol)) {
+        itemOption.icon = symbol.value;
       }
 
       template.push(itemOption);

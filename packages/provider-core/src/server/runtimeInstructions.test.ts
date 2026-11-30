@@ -1,4 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
+
+// These cases cover forge features, which this fork ships switched off.
+vi.mock("@t3tools/shared/forgeFeatures", () => ({ FORGE_FEATURES_ENABLED: true }));
 
 import {
   AGENT_FEEDBACK_INSTRUCTIONS,

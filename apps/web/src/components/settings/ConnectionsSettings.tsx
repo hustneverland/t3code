@@ -1,9 +1,10 @@
+import { FORGE_FEATURES_ENABLED } from "@t3tools/shared/forgeFeatures";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
-import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
+import { ChevronRightIcon, EllipsisIcon, PencilIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -48,6 +49,7 @@ import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
+import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { EnvironmentsMap } from "./EnvironmentsMap";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
@@ -80,7 +82,7 @@ import {
 } from "../ui/alert-dialog";
 import { Spinner } from "../ui/spinner";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -281,6 +283,7 @@ function ConnectionsSettingsContent({
   });
   const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
   const accessEnvironment = useEnvironment(accessEnvironmentId);
+  const [renameEnvironment, setRenameEnvironment] = useState<EnvironmentPresentation | null>(null);
   // Desktop network, Tailscale, and WSL controls change the backend this app spawned.
   const isPrimaryAccess =
     accessEnvironmentId !== null && accessEnvironmentId === primaryEnvironmentId;
@@ -1292,6 +1295,13 @@ function ConnectionsSettingsContent({
   const primarySettings = (
     <>
       {accessEnvironmentPicker}
+      {renameEnvironment ? (
+        <RenameEnvironmentDialog
+          environmentId={renameEnvironment.environmentId}
+          label={renameEnvironment.label}
+          onClose={() => setRenameEnvironment(null)}
+        />
+      ) : null}
       {accessEnvironmentId !== null ? (
         <>
           <SettingsSection
@@ -1329,6 +1339,12 @@ function ConnectionsSettingsContent({
                       environmentId={accessEnvironmentId}
                       serverConfig={accessServerConfig}
                     />
+                    {accessEnvironment ? (
+                      <MenuItem onClick={() => setRenameEnvironment(accessEnvironment)}>
+                        <PencilIcon />
+                        {gt("Rename environment")}
+                      </MenuItem>
+                    ) : null}
                   </MenuPopup>
                 </Menu>
               ) : null
@@ -1942,7 +1958,9 @@ function ConnectionsSettingsContent({
           ))
         : null}
       <LoadBalancingSettings environments={loadBalancingEnvironments} />
-      <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
+      {FORGE_FEATURES_ENABLED ? (
+        <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
+      ) : null}
     </SettingsPageContainer>
   );
 }

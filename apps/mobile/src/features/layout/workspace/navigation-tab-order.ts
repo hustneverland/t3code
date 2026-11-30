@@ -1,3 +1,4 @@
+import { FORGE_FEATURES_ENABLED } from "@t3tools/shared/forgeFeatures";
 import { msg } from "gt-react-native";
 
 export const NAVIGATION_TAB_ORDER = ["threads", "pullRequests", "issues", "usage"] as const;
@@ -38,7 +39,7 @@ export function workspaceHiddenNavigationTabs(input: {
     ? resolveHiddenNavigationTabs(input.preferences?.hiddenNavigationTabs)
     : [];
   const hiddenSharedTabs =
-    input.platform === "android"
+    input.platform === "android" || !FORGE_FEATURES_ENABLED
       ? SHARED_SLOT_TABS
       : [sharedSlotAbsentee(input.selected, input.preferences?.sharedSlotTab)];
   return [...hidden, ...hiddenSharedTabs];

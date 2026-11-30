@@ -56,6 +56,7 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
+import { FORGE_FEATURES_ENABLED } from "@t3tools/shared/forgeFeatures";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -1519,8 +1520,8 @@ export const layerTools = Layer.mergeAll(
   layerThemeToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
-  layerPullRequestsToolkit,
-  layerIssuesToolkit,
+  FORGE_FEATURES_ENABLED ? layerPullRequestsToolkit : Layer.empty,
+  FORGE_FEATURES_ENABLED ? layerIssuesToolkit : Layer.empty,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,

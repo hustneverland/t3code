@@ -76,17 +76,19 @@ export function buildProjectSearchItems(input: ProjectItemsInput, resolve: Messa
 
 /** Projects as targets of the "New thread in..." submenu. */
 export function buildNewThreadInProjectItems(
-  input: ProjectItemsInput & { readonly currentProjectKey: string | null },
+  input: Omit<ProjectItemsInput, "projectGroupByTargetKey"> & {
+    readonly currentProjectKey: string | null;
+    readonly environmentLabelById: ReadonlyMap<EnvironmentId, string>;
+  },
 ) {
   return buildProjectActionItems({
     projects: input.projects,
     valuePrefix: "new-thread-in",
     searchTerms: (project) => {
-      const group = input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
+      const label = input.environmentLabelById.get(project.environmentId);
       const location = input.locationByEnvironmentId.get(project.environmentId);
       return [
-        ...(group?.memberProjects.flatMap((member) => [member.title, member.workspaceRoot]) ?? []),
-        ...(location ? [location.label] : []),
+        ...new Set([label, location?.label].filter((name): name is string => name !== undefined)),
       ];
     },
     renderDescription: (project) => (

@@ -1,5 +1,8 @@
 import { SourceControlProviderKind, type VcsStatusResult } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+// These cases cover forge features, which this fork ships switched off.
+vi.mock("@t3tools/shared/forgeFeatures", () => ({ FORGE_FEATURES_ENABLED: true }));
 
 import { sourceControlClients } from "../sourceControlClients.ts";
 import {

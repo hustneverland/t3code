@@ -1,3 +1,4 @@
+import { FORGE_FEATURES_ENABLED } from "@t3tools/shared/forgeFeatures";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { ChevronDownIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
@@ -655,7 +656,7 @@ export function SourceControlSettingsPanel() {
           onScan={handleScan}
         />
       )}
-      {environmentId === null ? null : (
+      {environmentId === null || !FORGE_FEATURES_ENABLED ? null : (
         <IssueTrackerSettings key={environmentId} environmentId={environmentId} />
       )}
 

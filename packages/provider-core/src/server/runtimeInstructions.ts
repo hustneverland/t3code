@@ -1,4 +1,5 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts";
+import { FORGE_FEATURES_ENABLED } from "@t3tools/shared/forgeFeatures";
 
 import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
 
@@ -41,7 +42,7 @@ export function buildRuntimeInstructions(runtime: {
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
   const linked =
-    runtime.pullRequestLinking === false
+    runtime.pullRequestLinking === false || !FORGE_FEATURES_ENABLED
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
   return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");

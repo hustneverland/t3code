@@ -21,6 +21,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import { FORGE_FEATURES_ENABLED } from "@t3tools/shared/forgeFeatures";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
@@ -684,8 +685,12 @@ const layerIdleCompactionWorker = Layer.effectDiscard(
   IdleCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
+// The pull request workers below are still built, since handlers depend on them, but without
+// forge features they never start, so nothing reads or watches pull requests on its own.
 const layerThreadPullRequestWorker = Layer.effectDiscard(
-  ThreadPullRequestService.make.pipe(Effect.flatMap((service) => service.start())),
+  ThreadPullRequestService.make.pipe(
+    Effect.flatMap((service) => (FORGE_FEATURES_ENABLED ? service.start() : Effect.void)),
+  ),
 ).pipe(Layer.provide(layerPullRequestService));
 
 const layerProviderInstallationRefresh = Layer.effectDiscard(
@@ -751,7 +756,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* PullRequestSyncReactor.PullRequestSyncReactor;
-      yield* service.start();
+      if (FORGE_FEATURES_ENABLED) yield* service.start();
     }),
   ).pipe(
     Layer.provideMerge(PullRequestSyncReactor.layer),
@@ -761,7 +766,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* PullRequestWatchReactor.PullRequestWatchReactor;
-      yield* service.start();
+      if (FORGE_FEATURES_ENABLED) yield* service.start();
     }),
   ).pipe(
     Layer.provide(PullRequestWatchReactor.layer),

@@ -220,12 +220,18 @@ export function buildSidebarProjectSnapshots(
 export function buildSidebarProjectPickerEntries(input: {
   groups: ReadonlyArray<SidebarProjectSnapshot>;
   preferredProjectRef: ScopedProjectRef | null;
+  environmentId?: EnvironmentId;
 }) {
-  const preferredProjectRef = input.preferredProjectRef;
+  const { preferredProjectRef, environmentId } = input;
   const entries = input.groups.flatMap((group): SidebarProjectPickerEntry[] => {
-    const members = group.memberProjects.filter(isPickableProjectMember);
+    const members = group.memberProjects.filter(
+      (project) =>
+        (environmentId === undefined || project.environmentId === environmentId) &&
+        isPickableProjectMember(project),
+    );
     const isPreferred = preferredProjectRef
-      ? group.memberProjectRefs.some(
+      ? (environmentId === undefined || environmentId === preferredProjectRef.environmentId) &&
+        group.memberProjectRefs.some(
           (projectRef) =>
             projectRef.environmentId === preferredProjectRef.environmentId &&
             projectRef.projectId === preferredProjectRef.projectId,

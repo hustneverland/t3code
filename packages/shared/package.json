@@ -395,6 +395,10 @@
       "types": "./src/managedPolicyFile.ts",
       "import": "./src/managedPolicyFile.ts"
     },
+    "./forgeFeatures": {
+      "types": "./src/forgeFeatures.ts",
+      "import": "./src/forgeFeatures.ts"
+    },
     "./FeatureFlags": {
       "types": "./src/FeatureFlags.ts",
       "import": "./src/FeatureFlags.ts"

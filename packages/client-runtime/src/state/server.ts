@@ -1,3 +1,4 @@
+import { FORGE_FEATURES_ENABLED } from "@t3tools/shared/forgeFeatures";
 import {
   errorI18nMessage,
   type MarkedText,
@@ -849,6 +850,39 @@ export function hasFeatureFlag(
   return config?.featureFlags?.[flag] === true;
 }
 
+const FORGE_CAPABILITIES_OFF = {
+  pullRequests: false,
+  pullRequestChecks: false,
+  issues: false,
+  linkedThreadRefreshes: false,
+  issueLinkedThreads: false,
+  issueTrackerAccounts: false,
+  threadPullRequests: false,
+  threadPullRequestWatch: false,
+  pullRequestStackActions: false,
+  threadPullRequestLinking: false,
+  triage: false,
+} satisfies Partial<ServerConfig["environment"]["capabilities"]>;
+
+// One result per config object, so readers that compare by identity stay quiet.
+const withoutForgeCapabilitiesCache = new WeakMap<ServerConfig, ServerConfig>();
+
+/** A connected server may be a build that still offers forge features; this client never shows them. */
+function withoutForgeCapabilities(config: ServerConfig | null): ServerConfig | null {
+  if (FORGE_FEATURES_ENABLED || config === null) return config;
+  const cached = withoutForgeCapabilitiesCache.get(config);
+  if (cached !== undefined) return cached;
+  const stripped = {
+    ...config,
+    environment: {
+      ...config.environment,
+      capabilities: { ...config.environment.capabilities, ...FORGE_CAPABILITIES_OFF },
+    },
+  };
+  withoutForgeCapabilitiesCache.set(config, stripped);
+  return stripped;
+}
+
 export function resolveServerConfigValue(
   projection: ServerConfigProjection | null,
   initialConfig: ServerConfig | null,
@@ -858,9 +892,9 @@ export function resolveServerConfigValue(
     (initialConfig === null ||
       projection.config.environment.serverVersion === initialConfig.environment.serverVersion)
   ) {
-    return projection.config;
+    return withoutForgeCapabilities(projection.config);
   }
-  return initialConfig ?? projection?.config ?? null;
+  return withoutForgeCapabilities(initialConfig ?? projection?.config ?? null);
 }
 
 /**

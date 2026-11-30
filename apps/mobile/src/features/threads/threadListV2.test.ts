@@ -109,20 +109,36 @@ describe("layoutThreadListV2RowMenuActions", () => {
   const leafIds = (items: readonly MenuAction[]): string[] =>
     items.flatMap((item) => (item.subactions ? leafIds(item.subactions) : [item.id!]));
 
-  it("keeps every action once while nesting iOS secondary actions under More", () => {
+  it("keeps every action once while shortening the menus on both platforms", () => {
     const full = {
       direct: actions("new-thread-on-branch", "copy-thread", "copy-thread-id", "settle", "snooze"),
       reorder: actions("arrange", "move-up", "move-down"),
       pin: actions("unpin"),
       secondary: actions("rename", "regenerate-title", "turn-into-project", "archive", "delete"),
     };
-    const flat = layoutThreadListV2RowMenuActions({ ...full, nested: false });
-    const nested = layoutThreadListV2RowMenuActions({ ...full, nested: true });
+    const android = layoutThreadListV2RowMenuActions({ ...full, platform: "android" });
+    const ios = layoutThreadListV2RowMenuActions({ ...full, platform: "ios" });
 
-    expect(flat.map((action) => action.id)).toEqual(
-      [...full.direct, ...full.reorder, ...full.pin, ...full.secondary].map((action) => action.id),
-    );
-    expect(nested.map((action) => action.id)).toEqual([
+    expect(android.map((action) => action.id)).toEqual([
+      "copy-thread",
+      "settle",
+      "snooze",
+      "unpin",
+      "rename",
+      "more",
+      "delete",
+    ]);
+    expect(
+      android.find((action) => action.id === "more")?.subactions?.map((action) => action.id),
+    ).toEqual([
+      "new-thread-on-branch",
+      "copy-thread-id",
+      "arrange-menu",
+      "regenerate-title",
+      "turn-into-project",
+      "archive",
+    ]);
+    expect(ios.map((action) => action.id)).toEqual([
       "new-thread-on-branch",
       "copy-thread",
       "copy-thread-id",
@@ -131,7 +147,7 @@ describe("layoutThreadListV2RowMenuActions", () => {
       "unpin",
       "more",
     ]);
-    expect(nested.at(-1)?.subactions?.map((action) => action.id)).toEqual([
+    expect(ios.at(-1)?.subactions?.map((action) => action.id)).toEqual([
       "arrange-menu",
       "rename",
       "regenerate-title",
@@ -139,13 +155,20 @@ describe("layoutThreadListV2RowMenuActions", () => {
       "archive",
       "delete",
     ]);
-    expect(leafIds(nested).toSorted()).toEqual(leafIds(flat).toSorted());
+    const originalIds = leafIds([
+      ...full.direct,
+      ...full.reorder,
+      ...full.pin,
+      ...full.secondary,
+    ]).toSorted();
+    expect(leafIds(ios).toSorted()).toEqual(originalIds);
+    expect(leafIds(android).toSorted()).toEqual(originalIds);
 
     // Slim rows only offer "Arrange threads…", which needs no submenu of its own.
     const slim = layoutThreadListV2RowMenuActions({
       ...full,
       reorder: actions("arrange"),
-      nested: true,
+      platform: "ios",
     });
     expect(slim.at(-1)?.subactions?.[0]?.id).toBe("arrange");
   });

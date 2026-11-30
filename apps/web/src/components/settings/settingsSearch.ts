@@ -1,3 +1,4 @@
+import { FORGE_FEATURES_ENABLED } from "@t3tools/shared/forgeFeatures";
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
@@ -1675,12 +1676,26 @@ export function useSearchableSetting() {
   };
 }
 
+/** Settings that only matter to pull requests and issues; search skips them without forge features. */
+const FORGE_ONLY_SETTING_IDS: ReadonlySet<string> = new Set([
+  "pull-request-links-open-in-app",
+  "remove-agent-credits-on-merge",
+  "pull-request-merge-method",
+  "issue-trackers",
+  "follow-change-request-templates",
+  "review-guides",
+  "review-guide-model",
+  "review-guide-instructions",
+  "pull-request-routing",
+]);
+
 export function filterAvailableSettingsSearchItems(
   availability: SettingsSearchAvailability,
 ): ReadonlyArray<SettingsSearchItem> {
   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
   return items.filter(
     (item) =>
+      (FORGE_FEATURES_ENABLED || !FORGE_ONLY_SETTING_IDS.has(item.id)) &&
       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
       (!item.environmentOnly || availability.hasEnvironment) &&
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&

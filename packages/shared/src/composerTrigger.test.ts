@@ -1,6 +1,9 @@
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it, vi } from "vite-plus/test";
+
+// These cases cover forge features, which this fork ships switched off.
+vi.mock("./forgeFeatures.ts", () => ({ FORGE_FEATURES_ENABLED: true }));
 
 import {
   detectComposerTrigger,

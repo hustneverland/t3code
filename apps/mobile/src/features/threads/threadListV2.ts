@@ -145,11 +145,11 @@ export function resolveThreadListV2SwipeActions(input: {
   };
 }
 
-// Nested keeps iOS menus short: UIKit scrolls a taller menu, and that scroll
-// cancels press-drag-release selection.
+const ANDROID_MORE_ACTIONS = new Set(["new-thread-on-branch", "copy-thread-id", "share-guest"]);
+
 export function layoutThreadListV2RowMenuActions(
   input: {
-    readonly nested: boolean;
+    readonly platform: "ios" | "android";
     readonly direct: readonly MenuAction[];
     readonly reorder: readonly MenuAction[];
     readonly pin: readonly MenuAction[];
@@ -157,30 +157,45 @@ export function layoutThreadListV2RowMenuActions(
   },
   resolve: MessageResolver = m,
 ): MenuAction[] {
-  if (!input.nested) {
-    return [...input.direct, ...input.reorder, ...input.pin, ...input.secondary];
-  }
+  const arrange: readonly MenuAction[] =
+    input.reorder.length > 1
+      ? [
+          {
+            id: "arrange-menu",
+            title: resolve(msg("Arrange", { $context: "submenu for reordering threads" })),
+            image: "arrow.up.arrow.down",
+            subactions: [...input.reorder],
+          },
+        ]
+      : input.reorder;
+  const android = input.platform === "android";
+  const direct = android
+    ? input.direct.filter((action) => !ANDROID_MORE_ACTIONS.has(action.id ?? ""))
+    : input.direct;
+  const rename = android ? input.secondary.filter((action) => action.id === "rename") : [];
+  const remove = android ? input.secondary.filter((action) => action.id === "delete") : [];
+  const more = [
+    ...(android ? input.direct.filter((action) => ANDROID_MORE_ACTIONS.has(action.id ?? "")) : []),
+    ...arrange,
+    ...(android
+      ? input.secondary.filter((action) => action.id !== "rename" && action.id !== "delete")
+      : input.secondary),
+  ];
   return [
-    ...input.direct,
+    ...direct,
     ...input.pin,
-    {
-      id: "more",
-      title: resolve(msg("More", { $context: "menu that holds more thread actions" })),
-      image: "ellipsis.circle",
-      subactions: [
-        ...(input.reorder.length > 1
-          ? [
-              {
-                id: "arrange-menu",
-                title: resolve(msg("Arrange", { $context: "submenu for reordering threads" })),
-                image: "arrow.up.arrow.down",
-                subactions: [...input.reorder],
-              },
-            ]
-          : input.reorder),
-        ...input.secondary,
-      ],
-    },
+    ...rename,
+    ...(more.length > 0
+      ? [
+          {
+            id: "more",
+            title: resolve(msg("More", { $context: "menu that holds more thread actions" })),
+            image: "ellipsis.circle",
+            subactions: more,
+          },
+        ]
+      : []),
+    ...remove,
   ];
 }
 

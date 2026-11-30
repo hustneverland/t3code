@@ -14,18 +14,23 @@ import {
 } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
-import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -132,6 +137,56 @@ describe("sidebar header new thread", () => {
       expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
     }
   });
+});
+
+it("shows the selected environment's threads and can return to all environments", async () => {
+  using stack = new DisposableStack();
+  stack.defer(() => {
+    removeLocalStorageItem("t3code:sidebar:environment");
+    vi.mocked(useEnvironmentIdentities).mockRestore();
+  });
+  const local = project("local-project");
+  const remote = { ...project("remote-project"), environmentId: EnvironmentId.make("remote") };
+  vi.mocked(useProjects).mockReturnValue([local, remote]);
+  vi.mocked(useEnvironmentIdentities).mockReturnValue([
+    { environmentId: local.environmentId, label: "Mac mini" },
+    { environmentId: remote.environmentId, label: "Cloud desktop" },
+  ]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    makeThreadFixture({
+      id: ThreadId.make("local-thread"),
+      projectId: local.id,
+      environmentId: local.environmentId,
+      title: "Local conversation",
+    }),
+    makeThreadFixture({
+      id: ThreadId.make("remote-thread"),
+      projectId: remote.id,
+      environmentId: remote.environmentId,
+      title: "Remote conversation",
+    }),
+  ]);
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+
+  const filter = screen.getByRole("button", { name: "Filter threads by environment" });
+  await expect.element(screen.getByText("Chats", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Local conversation")).toBeVisible();
+  await expect.element(screen.getByText("Remote conversation")).toBeVisible();
+
+  await filter.click();
+  await page.getByRole("menuitemradio", { name: "Cloud desktop" }).click();
+  await expect.element(filter).toMatchTextContent("Cloud desktop");
+  await expect.element(screen.getByText("Local conversation")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Remote conversation")).toBeVisible();
+
+  await expect.element(filter).toHaveAttribute("aria-expanded", "false");
+  await filter.click();
+  await page.getByRole("menuitemradio", { name: "All environments" }).click();
+  await expect.element(screen.getByText("Local conversation")).toBeVisible();
 });
 
 // regression: #41549 a grouped project's folder New thread went to the primary copy
@@ -442,7 +497,7 @@ describe("sidebar thread click", () => {
 });
 
 describe("sidebar thread menu", () => {
-  it("tells the menu whether the keyboard opened it", async () => {
+  it("identifies the thread and reports how its menu opened", async () => {
     const activeProject = project("active");
     const thread = threadShell(activeProject.id, 0);
     const threadRef = { environmentId: activeProject.environmentId, threadId: thread.id };
@@ -477,6 +532,11 @@ describe("sidebar thread menu", () => {
     await userEvent.click(row, { button: "right" });
     await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
     expect(show.mock.lastCall?.[2]).toBe("mouse");
+    expect(show.mock.lastCall?.[0][0]).toEqual({
+      id: "thread-label",
+      label: thread.title,
+      header: true,
+    });
   });
 });
 

@@ -5,11 +5,13 @@ import {
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { useState } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
+import { readLocalStorageValue, useLocalStorage } from "../hooks/useLocalStorage";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   environmentPresentations,
@@ -19,6 +21,36 @@ import {
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
 import { usePreparedConnection } from "./session";
+
+const SIDEBAR_ENVIRONMENT_SCOPE_KEY = "t3code:sidebar:environment";
+const SidebarEnvironmentScope = Schema.NullOr(EnvironmentId);
+
+export function useSidebarEnvironmentScope() {
+  return useLocalStorage(SIDEBAR_ENVIRONMENT_SCOPE_KEY, null, SidebarEnvironmentScope);
+}
+
+export function readSidebarEnvironmentScope() {
+  return readLocalStorageValue(SIDEBAR_ENVIRONMENT_SCOPE_KEY, null, SidebarEnvironmentScope);
+}
+
+const EnvironmentAliases = Schema.Record(Schema.String, Schema.String);
+const EMPTY_ENVIRONMENT_ALIASES: typeof EnvironmentAliases.Type = {};
+
+export function useEnvironmentAliases() {
+  return useLocalStorage(
+    "t3code:environment-aliases",
+    EMPTY_ENVIRONMENT_ALIASES,
+    EnvironmentAliases,
+  );
+}
+
+function environmentDisplayLabel(
+  environmentId: EnvironmentId,
+  label: string,
+  aliases: typeof EnvironmentAliases.Type,
+) {
+  return Object.hasOwn(aliases, environmentId) ? (aliases[environmentId] ?? label) : label;
+}
 
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
   readonly environmentId: EnvironmentId;
@@ -30,11 +62,12 @@ export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
 function projectEnvironmentPresentation(
   environmentId: EnvironmentId,
   presentation: BaseEnvironmentPresentation,
+  aliases = EMPTY_ENVIRONMENT_ALIASES,
 ): EnvironmentPresentation {
   return {
     ...presentation,
     environmentId,
-    label: presentation.entry.target.label,
+    label: environmentDisplayLabel(environmentId, presentation.entry.target.label, aliases),
     displayUrl: connectionCatalogDisplayUrl(presentation.entry),
     relayManaged: hasRelayRoute(presentation.entry),
   };
@@ -45,8 +78,9 @@ export function useEnvironments() {
   const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
   const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
 
+  const [aliases] = useEnvironmentAliases();
   const environments = [...presentationById.entries()].map(([environmentId, presentation]) =>
-    projectEnvironmentPresentation(environmentId, presentation),
+    projectEnvironmentPresentation(environmentId, presentation, aliases),
   );
 
   return {
@@ -88,9 +122,10 @@ export function useEnvironment(
   environmentId: EnvironmentId | null,
 ): EnvironmentPresentation | null {
   const { presentation } = useEnvironmentPresentation(environmentId);
+  const [aliases] = useEnvironmentAliases();
   return environmentId === null || presentation === null
     ? null
-    : projectEnvironmentPresentation(environmentId, presentation);
+    : projectEnvironmentPresentation(environmentId, presentation, aliases);
 }
 
 export function usePrimaryEnvironment(): EnvironmentPresentation | null {
@@ -119,7 +154,14 @@ export function useRetainedRelayEnvironments() {
 }
 
 export function useEnvironmentIdentities() {
-  return useAtomValue(environmentSummaries.identitiesAtom);
+  const identities = useAtomValue(environmentSummaries.identitiesAtom);
+  const [aliases] = useEnvironmentAliases();
+  return aliases === EMPTY_ENVIRONMENT_ALIASES
+    ? identities
+    : identities.map((environment) => ({
+        ...environment,
+        label: environmentDisplayLabel(environment.environmentId, environment.label, aliases),
+      }));
 }
 
 export function usePullRequestsSupported() {
