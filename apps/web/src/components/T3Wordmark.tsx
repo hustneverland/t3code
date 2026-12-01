@@ -1,6 +1,13 @@
+import { MoonStarIcon } from "lucide-react";
 import type { SVGProps } from "react";
 
+import { PERSONAL_APP_NAME } from "../branding";
+
 export function T3Wordmark(props: SVGProps<SVGSVGElement>) {
+  if (PERSONAL_APP_NAME !== null) {
+    return <MoonStarIcon {...props} />;
+  }
+
   return (
     <svg {...props} viewBox="15.5309 37 94.3941 56.96" xmlns="http://www.w3.org/2000/svg">
       <path

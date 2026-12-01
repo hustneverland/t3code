@@ -1,5 +1,7 @@
+import { MoonStarIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { PERSONAL_APP_NAME } from "~/branding";
 import { T3Wordmark } from "../T3Wordmark";
 
 export function StandalonePage({ children }: { readonly children: ReactNode }) {
@@ -23,11 +25,20 @@ export function StandalonePageHeader({
   return (
     <>
       <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
-        <span className="flex items-baseline gap-1.5" role="img" aria-label="T3 Code">
-          <T3Wordmark className="h-3 w-auto shrink-0 text-foreground" aria-hidden />
-          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-          <span className="text-lg font-medium tracking-tight">Code</span>
-        </span>
+        {PERSONAL_APP_NAME !== null ? (
+          <span className="flex items-center gap-1.5" role="img" aria-label={PERSONAL_APP_NAME}>
+            <MoonStarIcon className="size-4 shrink-0 text-primary" aria-hidden />
+            <span className="text-lg font-medium tracking-tight text-foreground">
+              {PERSONAL_APP_NAME}
+            </span>
+          </span>
+        ) : (
+          <span className="flex items-baseline gap-1.5" role="img" aria-label="T3 Code">
+            <T3Wordmark className="h-3 w-auto shrink-0 text-foreground" aria-hidden />
+            {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
+            <span className="text-lg font-medium tracking-tight">Code</span>
+          </span>
+        )}
         {context ? <span className="text-sm">{context}</span> : null}
       </div>
       <h1 className="mt-6 text-xl leading-tight font-semibold">{title}</h1>

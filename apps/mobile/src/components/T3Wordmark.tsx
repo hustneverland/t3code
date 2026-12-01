@@ -2,6 +2,9 @@ import type { ColorValue } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { withUniwind } from "uniwind";
 
+import { APP_DISPLAY_NAME, IS_XINGYE_BRAND } from "./brandAssets";
+
+const ThemedSvg = withUniwind(Svg);
 const ThemedPath = withUniwind(Path);
 
 export function T3Wordmark(props: {
@@ -9,6 +12,28 @@ export function T3Wordmark(props: {
   readonly color?: ColorValue;
   readonly colorClassName?: string;
 }) {
+  if (IS_XINGYE_BRAND) {
+    return (
+      <ThemedSvg
+        accessibilityLabel={APP_DISPLAY_NAME}
+        width={props.height}
+        height={props.height}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.9}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        color={props.color}
+        colorClassName={props.colorClassName}
+      >
+        <Path d="M18 5h4" />
+        <Path d="M20 3v4" />
+        <Path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" />
+      </ThemedSvg>
+    );
+  }
+
   const aspectRatio = 94.3941 / 56.96;
   return (
     <Svg
