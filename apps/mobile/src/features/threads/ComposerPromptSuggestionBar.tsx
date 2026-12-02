@@ -44,7 +44,7 @@ export function ComposerPromptSuggestionBar(props: {
       <View className="flex-row items-center gap-2 rounded-2xl border border-border-subtle bg-grouped-card px-3 py-2">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Use suggested prompt")}
+          accessibilityLabel={gt`Use suggested prompt`}
           onPress={() => {
             void Haptics.selectionAsync();
             props.onFillSuggestion(suggestion);
@@ -64,7 +64,7 @@ export function ComposerPromptSuggestionBar(props: {
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Send suggested prompt")}
+          accessibilityLabel={gt`Send suggested prompt`}
           hitSlop={6}
           onPress={() => {
             void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -83,7 +83,7 @@ export function ComposerPromptSuggestionBar(props: {
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Dismiss suggested prompt")}
+          accessibilityLabel={gt`Dismiss suggested prompt`}
           hitSlop={6}
           onPress={() => {
             void Haptics.selectionAsync();

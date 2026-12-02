@@ -20,13 +20,13 @@ export function SidebarEnvironmentFilter({
   readonly onChange: (environmentId: EnvironmentId | null) => void;
 }) {
   const gt = useGT();
-  const allLabel = gt("All environments");
+  const allLabel = gt`All environments`;
   return (
     <div className="mb-1 min-w-0">
       <Menu>
         <MenuTrigger
           render={<Button type="button" variant="ghost-muted" size="sm" />}
-          aria-label={gt("Filter threads by environment")}
+          aria-label={gt`Filter threads by environment`}
         >
           <LayersIcon aria-hidden />
           <span className="max-w-40 truncate">{selected?.label ?? allLabel}</span>

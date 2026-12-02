@@ -210,8 +210,8 @@ export function RightPanelSelectionPopover(props: {
     if (!composer) {
       toastManager.add({
         type: "error",
-        title: gt("Unable to quote into chat"),
-        description: gt("Open a chat first and try again."),
+        title: gt`Unable to quote into chat`,
+        description: gt`Open a chat first and try again.`,
       });
       return;
     }
@@ -224,8 +224,8 @@ export function RightPanelSelectionPopover(props: {
     if (!inserted) {
       toastManager.add({
         type: "error",
-        title: gt("Unable to quote into chat"),
-        description: gt("The composer is busy; try again once it is ready."),
+        title: gt`Unable to quote into chat`,
+        description: gt`The composer is busy; try again once it is ready.`,
       });
       return;
     }
@@ -241,8 +241,8 @@ export function RightPanelSelectionPopover(props: {
     if (!composer) {
       toastManager.add({
         type: "error",
-        title: gt("Unable to send to current chat"),
-        description: gt("Open a chat first and try again."),
+        title: gt`Unable to send to current chat`,
+        description: gt`Open a chat first and try again.`,
       });
       return;
     }
@@ -255,8 +255,8 @@ export function RightPanelSelectionPopover(props: {
     if (!sent) {
       toastManager.add({
         type: "error",
-        title: gt("Unable to send to current chat"),
-        description: gt("The composer is busy; try again once it is ready."),
+        title: gt`Unable to send to current chat`,
+        description: gt`The composer is busy; try again once it is ready.`,
       });
       return;
     }
@@ -286,7 +286,7 @@ export function RightPanelSelectionPopover(props: {
               variant="ghost"
               size="icon-xs"
               onClick={dismissAll}
-              aria-label={gt("Dismiss quote")}
+              aria-label={gt`Dismiss quote`}
             >
               <XIcon className="size-3" />
             </Button>
@@ -312,8 +312,8 @@ export function RightPanelSelectionPopover(props: {
                   }
                 }
               }}
-              placeholder={gt("Ask in current chat…")}
-              aria-label={gt("Ask in current chat")}
+              placeholder={gt`Ask in current chat…`}
+              aria-label={gt`Ask in current chat`}
               className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring"
             />
             <Tooltip>
@@ -324,13 +324,13 @@ export function RightPanelSelectionPopover(props: {
                     variant="ghost"
                     size="icon-xs"
                     onClick={() => insertQuoteToComposer(askQuestion)}
-                    aria-label={gt("Insert into composer")}
+                    aria-label={gt`Insert into composer`}
                   />
                 }
               >
                 <QuoteIcon className="size-3.5" />
               </TooltipTrigger>
-              <TooltipPopup>{gt("Insert into composer")}</TooltipPopup>
+              <TooltipPopup>{gt`Insert into composer`}</TooltipPopup>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger
@@ -340,13 +340,13 @@ export function RightPanelSelectionPopover(props: {
                     variant="default"
                     size="icon-xs"
                     onClick={sendSelectionToCurrentChat}
-                    aria-label={gt("Send to current chat")}
+                    aria-label={gt`Send to current chat`}
                   />
                 }
               >
                 <SendHorizontalIcon className="size-3.5" />
               </TooltipTrigger>
-              <TooltipPopup>{gt("Send to current chat")}</TooltipPopup>
+              <TooltipPopup>{gt`Send to current chat`}</TooltipPopup>
             </Tooltip>
           </div>
         </div>
@@ -360,7 +360,7 @@ export function RightPanelSelectionPopover(props: {
             onClick={() => insertQuoteToComposer()}
           >
             <QuoteIcon className="size-3.5" />
-            <span>{gt("Quote to chat")}</span>
+            <span>{gt`Quote to chat`}</span>
           </Button>
           <div className="mx-0.5 h-3.5 w-px bg-border" />
           <Button
@@ -371,7 +371,7 @@ export function RightPanelSelectionPopover(props: {
             onClick={() => setAskTarget(activeSelection)}
           >
             <MessageSquareIcon className="size-3.5" />
-            <span>{gt("Ask in chat")}</span>
+            <span>{gt`Ask in chat`}</span>
           </Button>
         </>
       )}
@@ -405,8 +405,8 @@ export function RightPanelQuickChatBar(props: {
     if (!composer) {
       toastManager.add({
         type: "error",
-        title: gt("Unable to quote into chat"),
-        description: gt("Open a chat first and try again."),
+        title: gt`Unable to quote into chat`,
+        description: gt`Open a chat first and try again.`,
       });
       return;
     }
@@ -420,8 +420,8 @@ export function RightPanelQuickChatBar(props: {
     if (!inserted) {
       toastManager.add({
         type: "error",
-        title: gt("Unable to quote into chat"),
-        description: gt("The composer is busy; try again once it is ready."),
+        title: gt`Unable to quote into chat`,
+        description: gt`The composer is busy; try again once it is ready.`,
       });
       return;
     }
@@ -436,8 +436,8 @@ export function RightPanelQuickChatBar(props: {
     if (!composer) {
       toastManager.add({
         type: "error",
-        title: gt("Unable to send to current chat"),
-        description: gt("Open a chat first and try again."),
+        title: gt`Unable to send to current chat`,
+        description: gt`Open a chat first and try again.`,
       });
       return;
     }
@@ -450,8 +450,8 @@ export function RightPanelQuickChatBar(props: {
     if (!sent) {
       toastManager.add({
         type: "error",
-        title: gt("Unable to send to current chat"),
-        description: gt("The composer is busy; try again once it is ready."),
+        title: gt`Unable to send to current chat`,
+        description: gt`The composer is busy; try again once it is ready.`,
       });
       return;
     }
@@ -476,7 +476,7 @@ export function RightPanelQuickChatBar(props: {
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-2xs text-muted-foreground transition-colors hover:text-foreground"
         >
           <MessageSquareIcon className="size-3 shrink-0" />
-          <span className="truncate">{gt("Continue in current chat…")}</span>
+          <span className="truncate">{gt`Continue in current chat…`}</span>
         </button>
         <Tooltip>
           <TooltipTrigger
@@ -486,13 +486,13 @@ export function RightPanelQuickChatBar(props: {
                 variant="ghost"
                 size="icon-xs"
                 onClick={() => setExpanded(true)}
-                aria-label={gt("Show quick chat bar")}
+                aria-label={gt`Show quick chat bar`}
               />
             }
           >
             <ChevronUpIcon className="size-3.5" />
           </TooltipTrigger>
-          <TooltipPopup>{gt("Show quick chat bar")}</TooltipPopup>
+          <TooltipPopup>{gt`Show quick chat bar`}</TooltipPopup>
         </Tooltip>
       </div>
     );
@@ -527,8 +527,8 @@ export function RightPanelQuickChatBar(props: {
         </TooltipTrigger>
         <TooltipPopup>
           {includeSource
-            ? gt("Attached as context · Click to exclude")
-            : gt("Context excluded · Click to attach")}
+            ? gt`Attached as context · Click to exclude`
+            : gt`Context excluded · Click to attach`}
         </TooltipPopup>
       </Tooltip>
 
@@ -547,8 +547,8 @@ export function RightPanelQuickChatBar(props: {
             }
           }
         }}
-        placeholder={gt("Continue in current chat…")}
-        aria-label={gt("Continue in current chat")}
+        placeholder={gt`Continue in current chat…`}
+        aria-label={gt`Continue in current chat`}
         className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring"
       />
 
@@ -560,13 +560,13 @@ export function RightPanelQuickChatBar(props: {
               variant="ghost"
               size="icon-xs"
               onClick={handleInsertIntoComposer}
-              aria-label={gt("Insert reference into composer")}
+              aria-label={gt`Insert reference into composer`}
             />
           }
         >
           <QuoteIcon className="size-3.5" />
         </TooltipTrigger>
-        <TooltipPopup>{gt("Insert reference into composer")}</TooltipPopup>
+        <TooltipPopup>{gt`Insert reference into composer`}</TooltipPopup>
       </Tooltip>
 
       <Tooltip>
@@ -578,13 +578,13 @@ export function RightPanelQuickChatBar(props: {
               size="icon-xs"
               disabled={draft.trim().length === 0}
               onClick={handleSendToCurrentChat}
-              aria-label={gt("Send to current chat")}
+              aria-label={gt`Send to current chat`}
             />
           }
         >
           <SendHorizontalIcon className="size-3.5" />
         </TooltipTrigger>
-        <TooltipPopup>{gt("Send to current chat")}</TooltipPopup>
+        <TooltipPopup>{gt`Send to current chat`}</TooltipPopup>
       </Tooltip>
 
       <Tooltip>
@@ -595,13 +595,13 @@ export function RightPanelQuickChatBar(props: {
               variant="ghost"
               size="icon-xs"
               onClick={() => setExpanded(false)}
-              aria-label={gt("Hide quick chat bar")}
+              aria-label={gt`Hide quick chat bar`}
             />
           }
         >
           <ChevronDownIcon className="size-3.5" />
         </TooltipTrigger>
-        <TooltipPopup>{gt("Hide quick chat bar")}</TooltipPopup>
+        <TooltipPopup>{gt`Hide quick chat bar`}</TooltipPopup>
       </Tooltip>
     </div>
   );
