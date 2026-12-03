@@ -488,6 +488,8 @@ export interface ThreadListV2Layout {
   readonly workingCount: number;
   readonly workingVisibleCount: number;
   readonly workingShelfHeaderIndex: number | null;
+  readonly pinnedHeaderIndex: number | null;
+  readonly activeHeaderIndex: number | null;
   readonly snoozedCount: number;
   readonly snoozedShelfHeaderIndex: number | null;
   readonly settledCount: number;
@@ -528,6 +530,11 @@ export interface ThreadListV2WorkingShelfListItem {
   readonly disabled: boolean;
 }
 
+export interface ThreadListV2PinnedDividerListItem {
+  readonly type: "v2-pinned-divider";
+  readonly key: "v2-pinned-divider";
+}
+
 export interface ThreadListV2ActiveDividerListItem {
   readonly type: "v2-active-divider";
   readonly key: "v2-active-divider";
@@ -554,6 +561,7 @@ export type ThreadListV2ListItem =
   | ThreadListV2ThreadListItem
   | ThreadListV2PendingListItem
   | ThreadListV2WorkingShelfListItem
+  | ThreadListV2PinnedDividerListItem
   | ThreadListV2ActiveDividerListItem
   | ThreadListV2SnoozedShelfListItem
   | ThreadListV2SettledShelfListItem;
@@ -565,6 +573,7 @@ export function isThreadListV2ListItem(value: {
     value.type === "v2-thread" ||
     value.type === "v2-pending" ||
     value.type === "v2-working-shelf" ||
+    value.type === "v2-pinned-divider" ||
     value.type === "v2-active-divider" ||
     value.type === "v2-snoozed-shelf" ||
     value.type === "v2-settled-shelf"
@@ -609,6 +618,8 @@ export function threadListV2ListItemsAreEqual(
         previous.expanded === item.expanded &&
         previous.disabled === item.disabled
       );
+    case "v2-pinned-divider":
+      return previous.type === "v2-pinned-divider";
     case "v2-active-divider":
       return previous.type === "v2-active-divider";
     case "v2-snoozed-shelf":
@@ -658,6 +669,8 @@ export function buildThreadListV2ListItems(input: {
   readonly workingVisibleCount?: number;
   readonly workingShelfExpanded?: boolean;
   readonly workingShelfHeaderIndex?: number | null;
+  readonly pinnedHeaderIndex?: number | null;
+  readonly activeHeaderIndex?: number | null;
   readonly snoozedCount?: number;
   readonly snoozedShelfExpanded?: boolean;
   readonly snoozedShelfHeaderIndex?: number | null;
@@ -727,7 +740,8 @@ export function buildThreadListV2ListItems(input: {
       : 0;
   const result: ThreadListV2ListItem[] = [...pendingItems];
   const shelfDisabled = input.shelfPreferencesLoading === true;
-  if (workingShelfHeaderIndex !== null && workingCount > 0) {
+  const hasWorkingShelf = workingShelfHeaderIndex !== null && workingCount > 0;
+  if (hasWorkingShelf) {
     if (workingStart > 0) {
       result.push(...threadItems.slice(0, workingStart));
     }
@@ -739,6 +753,40 @@ export function buildThreadListV2ListItems(input: {
       disabled: shelfDisabled,
     });
     result.push(...threadItems.slice(workingStart, workingEnd));
+  }
+  const nonWorkingStart = hasWorkingShelf ? workingEnd : 0;
+  const hasExplicitSectionDividers =
+    input.pinnedHeaderIndex !== undefined || input.activeHeaderIndex !== undefined;
+  if (hasExplicitSectionDividers) {
+    const pinnedStart = input.pinnedHeaderIndex ?? null;
+    const activeStart = input.activeHeaderIndex ?? null;
+    if (pinnedStart !== null) {
+      if (pinnedStart > nonWorkingStart) {
+        result.push(...threadItems.slice(nonWorkingStart, pinnedStart));
+      }
+      const pinnedEnd = activeStart ?? activeEnd;
+      if (pinnedEnd > pinnedStart) {
+        result.push({
+          type: "v2-pinned-divider",
+          key: "v2-pinned-divider",
+        });
+        result.push(...threadItems.slice(pinnedStart, pinnedEnd));
+      }
+    }
+    if (activeStart !== null && activeEnd > activeStart) {
+      if (pinnedStart === null && activeStart > nonWorkingStart) {
+        result.push(...threadItems.slice(nonWorkingStart, activeStart));
+      }
+      result.push({
+        type: "v2-active-divider",
+        key: "v2-active-divider",
+      });
+      result.push(...threadItems.slice(activeStart, activeEnd));
+    }
+    if (pinnedStart === null && activeStart === null && activeEnd > nonWorkingStart) {
+      result.push(...threadItems.slice(nonWorkingStart, activeEnd));
+    }
+  } else if (hasWorkingShelf) {
     if (activeEnd > workingEnd) {
       result.push({
         type: "v2-active-divider",
@@ -944,6 +992,8 @@ export function buildThreadListV2Items(input: {
       workingCount: 0,
       workingVisibleCount: 0,
       workingShelfHeaderIndex: null,
+      pinnedHeaderIndex: null,
+      activeHeaderIndex: null,
       snoozedCount: 0,
       snoozedShelfHeaderIndex: null,
       settledCount: 0,
@@ -1011,11 +1061,13 @@ export function buildThreadListV2Items(input: {
       isLast: false,
     });
   }
-  for (const thread of applyPendingThreadOrder(
+  const orderedPinned = applyPendingThreadOrder(
     sortPinnedThreadsByOrderKey(pinned),
     "pinned",
     pending,
-  )) {
+  );
+  const pinnedHeaderIndex = orderedPinned.length > 0 ? items.length : null;
+  for (const thread of orderedPinned) {
     items.push({
       thread,
       variant: "card",
@@ -1025,6 +1077,7 @@ export function buildThreadListV2Items(input: {
       isLast: false,
     });
   }
+  const activeHeaderIndex = orderedActive.length > 0 ? items.length : null;
   for (const thread of orderedActive) {
     items.push({
       thread,
@@ -1068,6 +1121,8 @@ export function buildThreadListV2Items(input: {
     workingCount: orderedWorking.length,
     workingVisibleCount: visibleWorking.length,
     workingShelfHeaderIndex,
+    pinnedHeaderIndex,
+    activeHeaderIndex,
     snoozedCount: orderedSnoozed.length,
     snoozedShelfHeaderIndex,
     settledCount: settledTotal,

@@ -2026,6 +2026,124 @@ describe("Working section beta", () => {
       collapsedItems.map((item) => (item.type === "v2-thread" ? item.item.thread.id : item.type)),
     ).toEqual(["v2-working-shelf", "v2-active-divider", "active"]);
   });
+
+  it("emits distinct working, pinned, and recent section dividers across combinations", () => {
+    const allThree = buildThreadListV2Items({
+      threads: [
+        makeThread({ id: ThreadId.make("active"), title: "active" }),
+        makeThread({ id: ThreadId.make("pinned"), title: "pinned", pinnedAt: NOW }),
+        makeThread({ id: ThreadId.make("working"), title: "working", runtime: running }),
+        makeThread({
+          id: ThreadId.make("snoozed"),
+          title: "snoozed",
+          snoozedUntil: "2026-06-03T09:00:00.000Z",
+          snoozedAt: NOW,
+        }),
+        makeThread({
+          id: ThreadId.make("settled"),
+          title: "settled",
+          settledOverride: "settled",
+          settledAt: NOW,
+        }),
+      ],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfExpanded: true,
+      snoozedShelfExpanded: true,
+    });
+    const toTokens = (layout: ReturnType<typeof buildThreadListV2Items>, expanded = true) =>
+      buildThreadListV2ListItems({
+        items: layout.items,
+        pendingTasks: [],
+        workingCount: layout.workingCount,
+        workingVisibleCount: layout.workingVisibleCount,
+        workingShelfExpanded: expanded,
+        workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+        pinnedHeaderIndex: layout.pinnedHeaderIndex,
+        activeHeaderIndex: layout.activeHeaderIndex,
+        snoozedCount: layout.snoozedCount,
+        snoozedShelfExpanded: true,
+        snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+        settledCount: layout.settledCount,
+        settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+      }).map((item) => (item.type === "v2-thread" ? item.item.thread.id : item.type));
+
+    expect(toTokens(allThree)).toEqual([
+      "v2-working-shelf",
+      "working",
+      "v2-pinned-divider",
+      "pinned",
+      "v2-active-divider",
+      "active",
+      "v2-snoozed-shelf",
+      "snoozed",
+      "v2-settled-shelf",
+      "settled",
+    ]);
+
+    const collapsedWorking = buildThreadListV2Items({
+      threads: [
+        makeThread({ id: ThreadId.make("active"), title: "active" }),
+        makeThread({ id: ThreadId.make("pinned"), title: "pinned", pinnedAt: NOW }),
+        makeThread({ id: ThreadId.make("working"), title: "working", runtime: running }),
+      ],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfExpanded: false,
+    });
+    expect(toTokens(collapsedWorking, false)).toEqual([
+      "v2-working-shelf",
+      "v2-pinned-divider",
+      "pinned",
+      "v2-active-divider",
+      "active",
+    ]);
+
+    const pinnedAndRecentOnly = buildThreadListV2Items({
+      threads: [
+        makeThread({ id: ThreadId.make("active"), title: "active" }),
+        makeThread({ id: ThreadId.make("pinned"), title: "pinned", pinnedAt: NOW }),
+      ],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfExpanded: true,
+    });
+    expect(toTokens(pinnedAndRecentOnly)).toEqual([
+      "v2-pinned-divider",
+      "pinned",
+      "v2-active-divider",
+      "active",
+    ]);
+
+    const recentOnly = buildThreadListV2Items({
+      threads: [makeThread({ id: ThreadId.make("active"), title: "active" })],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfExpanded: true,
+    });
+    expect(toTokens(recentOnly)).toEqual(["v2-active-divider", "active"]);
+
+    const searchLayout = buildThreadListV2Items({
+      threads: [
+        makeThread({ id: ThreadId.make("active"), title: "alpha active" }),
+        makeThread({ id: ThreadId.make("pinned"), title: "alpha pinned", pinnedAt: NOW }),
+      ],
+      environmentId: null,
+      searchQuery: "alpha",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfExpanded: true,
+    });
+    expect(toTokens(searchLayout)).toEqual(["active", "pinned"]);
+  });
 });
 
 describe("queued messages keep a settled thread active", () => {

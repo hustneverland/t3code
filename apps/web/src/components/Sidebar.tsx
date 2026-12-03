@@ -3846,10 +3846,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarDragBoundary
                               key="pinned-divider"
                               marker="pinned-divider"
-                              label={gt({ context: "sidebar section" })`Active`}
+                              label={gt({ context: "sidebar section" })`Recent`}
                               staticLabel={
                                 activeThreads.length > 0 || hasProjectFolders
-                                  ? gt({ context: "navigation tab, list of chat threads" })`Chats`
+                                  ? gt({ context: "sidebar section" })`Recent`
                                   : undefined
                               }
                               visible={from !== null}
@@ -3862,7 +3862,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionPlaceholder
                               key="active-placeholder"
                               marker="active-placeholder"
-                              label={gt({ context: "sidebar section" })`Active`}
+                              label={gt({ context: "sidebar section" })`Recent`}
                               showHint={
                                 from !== null &&
                                 (activeThreads.length === 0 ||

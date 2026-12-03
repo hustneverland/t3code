@@ -202,7 +202,7 @@ it("shows the selected environment's threads and can return to all environments"
   );
 
   const filter = screen.getByRole("button", { name: "Filter threads by environment" });
-  await expect.element(screen.getByText("Chats", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Recent", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Local conversation")).toBeVisible();
   await expect.element(screen.getByText("Remote conversation")).toBeVisible();
 
@@ -216,6 +216,63 @@ it("shows the selected environment's threads and can return to all environments"
   await filter.click();
   await page.getByRole("menuitemradio", { name: "All environments" }).click();
   await expect.element(screen.getByText("Local conversation")).toBeVisible();
+});
+
+it("shows Working, Pinned, and Recent section headers in Chinese", async () => {
+  const local = project("local-project");
+  vi.mocked(useProjects).mockReturnValue([local]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    makeThreadFixture({
+      id: ThreadId.make("working-thread"),
+      projectId: local.id,
+      environmentId: local.environmentId,
+      title: "Working task",
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        providerInstanceId: "codex" as never,
+        providerName: "Codex",
+        lastError: null,
+        updatedAt: "2026-06-01T12:00:00.000Z",
+      },
+    }),
+    makeThreadFixture({
+      id: ThreadId.make("pinned-thread"),
+      projectId: local.id,
+      environmentId: local.environmentId,
+      title: "Pinned task",
+      pinnedAt: "2026-06-01T12:00:00.000Z",
+    }),
+    makeThreadFixture({
+      id: ThreadId.make("recent-thread"),
+      projectId: local.id,
+      environmentId: local.environmentId,
+      title: "Recent task",
+    }),
+  ]);
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+    { locale: "zh" },
+  );
+
+  const workingHeader = screen.getByTestId("sidebar-working-header");
+  const pinnedHeader = screen.getByTestId("sidebar-pinned-header");
+  const recentHeader = screen.getByTestId("sidebar-pinned-divider");
+  await expect.element(workingHeader).toHaveTextContent("进行中1");
+  await expect.element(pinnedHeader).toHaveTextContent("置顶");
+  await expect.element(recentHeader).toHaveTextContent("最近");
+
+  const workingEl = workingHeader.element();
+  const pinnedEl = pinnedHeader.element();
+  const recentEl = recentHeader.element();
+  expect(
+    Boolean(workingEl.compareDocumentPosition(pinnedEl) & Node.DOCUMENT_POSITION_FOLLOWING),
+  ).toBe(true);
+  expect(
+    Boolean(pinnedEl.compareDocumentPosition(recentEl) & Node.DOCUMENT_POSITION_FOLLOWING),
+  ).toBe(true);
 });
 
 // regression: #41549 a grouped project's folder New thread went to the primary copy

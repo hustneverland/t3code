@@ -519,12 +519,11 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
+    if (item.type === "v2-pinned-divider") {
+      return <ThreadListV2SectionDivider label={gt({ context: "thread list section" })`Pinned`} />;
+    }
     if (item.type === "v2-active-divider") {
-      return (
-        <ThreadListV2SectionDivider
-          label={gt({ context: "navigation tab, list of chat threads" })`Chats`}
-        />
-      );
+      return <ThreadListV2SectionDivider label={gt({ context: "thread list section" })`Recent`} />;
     }
     if (item.type === "v2-snoozed-shelf") {
       return (

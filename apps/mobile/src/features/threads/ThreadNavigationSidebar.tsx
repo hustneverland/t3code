@@ -532,10 +532,17 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             pane="sidebar"
           />
         );
+      case "v2-pinned-divider":
+        return (
+          <ThreadListV2SectionDivider
+            label={gt({ context: "thread list section" })`Pinned`}
+            pane="sidebar"
+          />
+        );
       case "v2-active-divider":
         return (
           <ThreadListV2SectionDivider
-            label={gt({ context: "navigation tab, list of chat threads" })`Chats`}
+            label={gt({ context: "thread list section" })`Recent`}
             pane="sidebar"
           />
         );

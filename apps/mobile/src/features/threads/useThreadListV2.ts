@@ -241,6 +241,8 @@ export function useThreadListV2(input: {
         workingVisibleCount: layout.workingVisibleCount,
         workingShelfExpanded: input.workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+        pinnedHeaderIndex: layout.pinnedHeaderIndex,
+        activeHeaderIndex: layout.activeHeaderIndex,
         snoozedCount: layout.snoozedCount,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
         snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
