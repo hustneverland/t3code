@@ -72,7 +72,7 @@ function main() {
     T3CODE_RELAY_URL: "",
     APP_VARIANT: "production",
     T3CODE_ANDROID_PACKAGE: "io.github.hustneverland.t3code",
-    T3CODE_MOBILE_VERSION: "2.3.1",
+    T3CODE_MOBILE_VERSION: process.env.T3CODE_MOBILE_VERSION || "2.4.0",
     T3CODE_MOBILE_APP_NAME: "星野",
     T3CODE_MOBILE_ICON_PRESET: "xingye",
     MOBILE_VERSION_POLICY: "appVersion",
@@ -105,7 +105,7 @@ function main() {
   try {
     console.log(`[ota] Exporting Android JS/Hermes bundle (runtimeVersion=${runtimeVersion})...`);
     try {
-      runExpo(["export", "--platform", "android", "--output-dir", tmpExportDir]);
+      runExpo(["export", "--platform", "android", "--clear", "--output-dir", tmpExportDir]);
     } catch (error) {
       // On Windows, Metro/native worker teardown can exit 0xC0000005 after writing all output.
       const metadataPath = NodePath.join(tmpExportDir, "metadata.json");
