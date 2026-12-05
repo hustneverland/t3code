@@ -58,6 +58,8 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly keychainAuthState?: boolean;
+  readonly environment?: NodeJS.ProcessEnv;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -69,6 +71,14 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
       path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
       "instance-token",
     );
+  } else if (input.keychainAuthState) {
+    yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp", "cache"), {
+      recursive: true,
+    });
+    yield* fs.writeFileString(
+      path.join(profileDirectory, "antigravity-acp", "cache", "acp-auth-state.json"),
+      '{"methodId":"oauth-personal"}',
+    );
   }
   const executablePath = path.join(root, "agy");
   yield* fs.writeFileString(executablePath, `#!/bin/sh\n${input.script}\n`);
@@ -76,7 +86,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin" },
+    environment: input.environment ?? { PATH: "/usr/bin:/bin" },
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -94,6 +104,7 @@ describe("Antigravity usage limits", () => {
         const limits = yield* probeWith({
           script: [
             `[ "$1 $2" = "usage --json" ] || exit 9`,
+            `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1 ] || exit 7`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
@@ -172,6 +183,29 @@ describe("Antigravity usage limits", () => {
           reason: "unsupported",
           message: "Sign in with Google to see Antigravity limits.",
         });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("falls back to macOS Keychain with host HOME when acp-auth-state.json exists", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) !== "darwin") return;
+        const limits = yield* probeWith({
+          signedIn: false,
+          keychainAuthState: true,
+          environment: {
+            PATH: "/usr/bin:/bin",
+            HOME: "/Users/keychain-user",
+            AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+          },
+          script: [
+            `[ "$1 $2" = "usage --json" ] || exit 9`,
+            `[ "$HOME" = "/Users/keychain-user" ] || exit 8`,
+            `[ -z "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" ] || exit 7`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows).toHaveLength(3);
       }).pipe(Effect.scoped),
     );
   });
