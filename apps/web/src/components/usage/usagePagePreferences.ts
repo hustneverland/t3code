@@ -4,13 +4,8 @@ import * as Schema from "effect/Schema";
 import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
 
 const STORAGE_KEY = "t3code:usage-page-preferences:v1";
-const StoredUsagePagePreferencesSchema = Schema.Struct({
-  metric: Schema.Literals(["cost", "tokens", "limits"]),
-  windowDays: Schema.Literals([1, 7, 30, 90]),
-  hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
-});
 const UsagePagePreferencesSchema = Schema.Struct({
-  metric: Schema.Literals(["cost", "tokens"]),
+  metric: Schema.Literals(["cost", "tokens", "limits"]),
   windowDays: Schema.Literals([1, 7, 30, 90]),
   hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
 });
@@ -20,12 +15,7 @@ const DEFAULT_PREFERENCES: UsagePagePreferences = { metric: "cost", windowDays: 
 
 export function readUsagePagePreferences(): UsagePagePreferences {
   try {
-    const stored = getLocalStorageItem(STORAGE_KEY, StoredUsagePagePreferencesSchema);
-    if (!stored) return DEFAULT_PREFERENCES;
-    return {
-      ...stored,
-      metric: stored.metric === "limits" ? "cost" : stored.metric,
-    };
+    return getLocalStorageItem(STORAGE_KEY, UsagePagePreferencesSchema) ?? DEFAULT_PREFERENCES;
   } catch (error) {
     console.error("Could not read Usage page preferences.", error);
     return DEFAULT_PREFERENCES;

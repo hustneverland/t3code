@@ -2,6 +2,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
+import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -54,13 +55,16 @@ import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
+import { useRefreshLimits } from "./UsageLimitsSection";
+import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
 import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
 
-type UsageView = UsageChartMetric;
+type UsageView = UsageChartMetric | "limits";
 const VIEW_OPTIONS = [
   { value: "cost", label: msg({ context: "usage view tab" })`Cost` },
   { value: "tokens", label: msg({ context: "usage view tab" })`Tokens` },
+  { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
 ] as const satisfies readonly { value: UsageView; label: string | Msg }[];
 
 const WINDOW_OPTIONS = [
@@ -94,10 +98,14 @@ const MAX_CONTENT_WIDTH = 1080;
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
 export function UsageRouteScreen(props: { readonly workspace?: boolean }) {
-  return <UsageScreen workspace={props.workspace} />;
+  const route = useRoute<RouteProp<{ Usage: { tab?: string } | undefined }, "Usage">>();
+  return <UsageScreen workspace={props.workspace} tabParam={route.params?.tab} />;
 }
 
-function UsageScreen(props: { readonly workspace?: boolean }) {
+function UsageScreen(props: {
+  readonly workspace?: boolean;
+  readonly tabParam: string | undefined;
+}) {
   const gt = useGT();
   const m = useMessages();
   const viewOptions = VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
@@ -108,7 +116,18 @@ function UsageScreen(props: { readonly workspace?: boolean }) {
   }));
   const insets = useSafeAreaInsets();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
-  const [view, setView] = useState<UsageView>("cost");
+  const [selection, setSelection] = useState(() => ({
+    params: props.tabParam,
+    view: (props.tabParam === "limits" ? "limits" : "cost") as UsageView,
+  }));
+  if (selection.params !== props.tabParam) {
+    setSelection({
+      params: props.tabParam,
+      view: props.tabParam === "limits" ? "limits" : "cost",
+    });
+  }
+  const { view } = selection;
+  const setView = (view: UsageView) => setSelection({ params: props.tabParam, view });
   const [measuredWidth, setWidth] = useState(0);
   // A workspace pane knows its width in the render that resizes it; measuring lags a frame.
   const width = useWorkspaceSettledContentWidth() ?? measuredWidth;
@@ -125,6 +144,11 @@ function UsageScreen(props: { readonly workspace?: boolean }) {
     window,
     selectedEnvironmentIds,
     !headerOnly,
+  );
+  const isFocused = useIsFocused();
+  const limits = useRefreshLimits(
+    selectedEnvironmentIds,
+    isFocused && view === "limits" && !headerOnly,
   );
   const sourceMessages = usageSourceMessages(
     selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
@@ -157,7 +181,8 @@ function UsageScreen(props: { readonly workspace?: boolean }) {
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
-  const metric: UsageChartMetric = view;
+  const showingLimits = view === "limits";
+  const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
   const progress = usageProgress(
     selectedEnvironments,
     {
@@ -246,21 +271,28 @@ function UsageScreen(props: { readonly workspace?: boolean }) {
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
-            canReadDiagnostics ? (
-              <RefreshControl refreshing={refreshingUsage} onRefresh={refreshWindow} />
+            showingLimits || canReadDiagnostics ? (
+              <RefreshControl
+                refreshing={showingLimits ? limits.refreshing : refreshingUsage}
+                onRefresh={showingLimits ? () => void limits.refresh() : refreshWindow}
+              />
             ) : undefined
           }
         >
           <View className="w-full gap-6 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
             {wide ? (
               <View className="flex-row items-center gap-3">
-                <SegmentedControl
-                  options={windowOptions}
-                  selected={windowDays}
-                  onSelect={selectWindow}
-                  size="compact"
-                  className="flex-1"
-                />
+                {showingLimits ? (
+                  <View className="flex-1" />
+                ) : (
+                  <SegmentedControl
+                    options={windowOptions}
+                    selected={windowDays}
+                    onSelect={selectWindow}
+                    size="compact"
+                    className="flex-1"
+                  />
+                )}
                 <SegmentedControl
                   options={viewOptions}
                   selected={view}
@@ -279,11 +311,19 @@ function UsageScreen(props: { readonly workspace?: boolean }) {
               />
             )}
             <Animated.View
+              key={showingLimits ? "limits" : "usage"}
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
               className="gap-6"
             >
               {accessPrompts.length > 0 ? (
                 <UsageAccessCard prompts={accessPrompts} />
+              ) : showingLimits ? (
+                <UsageLimitsSection
+                  now={limits.now}
+                  failedLabels={limits.failedLabels}
+                  selectedEnvironmentIds={selectedEnvironmentIds}
+                  wide={wide}
+                />
               ) : (
                 <>
                   {wide ? null : (

@@ -32,10 +32,10 @@ describe("Usage page preferences", () => {
     expect(readUsagePagePreferences()).toEqual({ metric: "tokens", windowDays: 30 });
   });
 
-  it("migrates legacy limits metric to cost while preserving windowDays and hiddenProviders", () => {
+  it("preserves limits metric along with windowDays and hiddenProviders", () => {
     values.set(key, '{"metric":"limits","windowDays":7,"hiddenProviders":["codex"]}');
     expect(readUsagePagePreferences()).toEqual({
-      metric: "cost",
+      metric: "limits",
       windowDays: 7,
       hiddenProviders: ["codex"],
     });
