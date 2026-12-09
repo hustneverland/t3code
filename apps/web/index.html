@@ -122,6 +122,20 @@
               chrome: "oklch(0.225975 0.031062 293.741)",
             },
           },
+          xingye: {
+            light: {
+              background: "oklch(0.985 0.004 268)",
+              foreground: "oklch(0.245 0.045 268)",
+              accent: "oklch(0.5 0.19 270)",
+              chrome: "oklch(0.985 0.004 268)",
+            },
+            dark: {
+              background: "oklch(0.165 0.022 268)",
+              foreground: "oklch(0.94 0.012 265)",
+              accent: "oklch(0.76 0.12 272)",
+              chrome: "oklch(0.165 0.022 268)",
+            },
+          },
         };
         const BUILT_IN_THEME_MODES = Object.fromEntries(
           Object.entries(BUILT_IN_THEME_PALETTES).map(([id, palettes]) => [
@@ -138,6 +152,7 @@
           "ocean",
           "ember",
           "iris",
+          "xingye",
           "t3-chat-dark",
           "t3-grove",
           "t3-ocean",

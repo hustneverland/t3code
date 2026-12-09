@@ -1,5 +1,7 @@
 import { XINGYE_THEME } from "./themePalettes.xingye.ts";
 
+export { XINGYE_THEME };
+
 export const BUILT_IN_THEME_IDS = ["t3-chat", "grove", "ocean", "ember", "iris", "xingye"] as const;
 
 export const MOBILE_DEFAULT_THEME_ID = "t3-code";

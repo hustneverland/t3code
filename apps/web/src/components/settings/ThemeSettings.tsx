@@ -27,6 +27,7 @@ import {
   GROVE_THEME,
   IRIS_THEME,
   OCEAN_THEME,
+  XINGYE_THEME,
 } from "../../themePalette";
 import {
   AlertDialog,
@@ -56,6 +57,7 @@ import { ThemeWireframe } from "./ThemeWireframe";
 import { T, useGT, plural, part } from "gt-react";
 
 const MAINTAINER_THEMES: ReadonlyArray<ThemeDefinition> = [
+  XINGYE_THEME,
   T3_CHAT_THEME,
   GROVE_THEME,
   OCEAN_THEME,
