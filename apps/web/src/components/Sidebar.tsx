@@ -200,6 +200,7 @@ import {
   filterSidebarProjectScopeItems,
   firstValidTimestampMs,
   isSidebarNestedLinkClick,
+  isThreadNeedsAttention,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
   planSidebarThreadDrop,
@@ -210,12 +211,14 @@ import {
   resolveSidebarDropVerb,
   resolveSidebarThreadSection,
   resolveSidebarReorderableThreadKeys,
+  resolveThreadLastVisitedAt,
   searchSidebarThreads,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadPark,
   sidebarListItemId,
   sidebarThreadKeyAtY,
+  sortAttentionThreads,
   sortInboxThreadsByReturn,
   sortPinnedThreadsForSidebar,
   sortThreadsForSidebar,
@@ -360,6 +363,7 @@ const REVEAL_ROW_CLASS_NAME =
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+const ATTENTION_SHELF_EXPANDED_KEY = "t3code:sidebar:attention-expanded";
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -385,6 +389,7 @@ interface SidebarThreadPartitionInput {
   readonly workingShelfEnabled: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
+  readonly localLastVisitedAtById: Readonly<Record<string, string>>;
   // Snooze wakes, the queued-turn grace and the Working shelf's exit grace depend
   // on the clock, so the minute tick, the precise snooze-wake tick and the inbox
   // tracker's expiry version are inputs: a new key repartitions.
@@ -497,6 +502,12 @@ function useSidebarThreads(input: {
     true,
     Schema.Boolean,
   );
+  const [attentionShelfExpanded, setAttentionShelfExpanded] = useLocalStorage(
+    ATTENTION_SHELF_EXPANDED_KEY,
+    true,
+    Schema.Boolean,
+  );
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -520,11 +531,18 @@ function useSidebarThreads(input: {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
+    localLastVisitedAtById,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
+  const {
+    attentionThreads,
+    pinnedThreads,
+    activeThreads,
+    workingThreads,
+    snoozedThreads,
+    settledThreads,
+  } = partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes(
@@ -564,6 +582,9 @@ function useSidebarThreads(input: {
   const visibleWorkingThreads = workingShelfExpanded
     ? workingThreads
     : routeThreadOnly(workingThreads, routeRowThreadKey);
+  const visibleAttentionThreads = attentionShelfExpanded
+    ? attentionThreads
+    : routeThreadOnly(attentionThreads, routeRowThreadKey);
   const projectFolders =
     folderGroups === null
       ? null
@@ -592,6 +613,7 @@ function useSidebarThreads(input: {
           };
         });
   const orderedThreads = [
+    ...visibleAttentionThreads,
     ...visibleWorkingThreads,
     ...pinnedThreads,
     ...(projectFolders === null
@@ -602,6 +624,7 @@ function useSidebarThreads(input: {
   ];
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
+    [attentionThreads, "attention"],
     [pinnedThreads, "pinned"],
     [activeThreads, "active"],
     [workingThreads, "working"],
@@ -615,6 +638,7 @@ function useSidebarThreads(input: {
     threads,
     workingShelfEnabled,
     searchableThreads: [
+      ...attentionThreads,
       ...pinnedThreads,
       ...activeThreads,
       ...workingThreads,
@@ -636,6 +660,8 @@ function useSidebarThreads(input: {
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
+    attentionShelfExpanded,
+    toggleAttentionShelf: () => setAttentionShelfExpanded((value) => !value),
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
@@ -650,6 +676,7 @@ function useSidebarThreads(input: {
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
+    visibleAttentionThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
@@ -678,13 +705,24 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend,
+    localLastVisitedAtById,
   } = input;
   const preciseNow = new Date().toISOString();
   const visible = filterSidebarV2VisibleThreads(threads, scopedProjectKeys, delegatedUnderParent);
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
+  const attention: EnvironmentThreadShell[] = [];
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
   const working: EnvironmentThreadShell[] = [];
+  const withLastVisitedAt = (thread: EnvironmentThreadShell, threadKey: string) => {
+    const resolved = resolveThreadLastVisitedAt(
+      thread.lastVisitedAt,
+      localLastVisitedAtById[threadKey],
+    );
+    return resolved === thread.lastVisitedAt
+      ? thread
+      : { ...thread, lastVisitedAt: resolved ?? null };
+  };
   const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) =>
     workingShelfEnabled &&
     (manuallyMoved ? isThreadWorking(thread) : inboxObservation.isWorking(thread))
@@ -723,17 +761,31 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
         settled: configLoaded && thread.settledOverride === "settled",
         pinned: thread.pinnedAt != null,
       });
-      (section === "snoozed"
-        ? snoozed
-        : section === "settled"
-          ? settled
-          : section === "pinned"
-            ? pinned
-            : inbox(thread)
-      ).push(thread);
+      if (section === "snoozed") {
+        snoozed.push(thread);
+      } else if (section === "settled") {
+        settled.push(thread);
+      } else if (
+        workingShelfEnabled &&
+        !inboxObservation.isWorking(thread) &&
+        isThreadNeedsAttention(withLastVisitedAt(thread, threadKey), {
+          now: preciseNow,
+          observedReturnAt: inboxObservation.returnedAt(thread),
+        })
+      ) {
+        attention.push(thread);
+      } else if (section === "pinned") {
+        pinned.push(thread);
+      } else {
+        inbox(thread).push(thread);
+      }
     }
   }
   // Availability gates dragging only; sorting must stay consistent across clients.
+  const sortedAttention = sortAttentionThreads(attention, {
+    now: preciseNow,
+    observedReturnAt: inboxObservation.returnedAt,
+  });
   const sortedPinned = sortPinnedThreadsForSidebar(pinned);
   const sortedActive = sortActiveBySend
     ? sortWorkingThreadsBySend(active)
@@ -741,6 +793,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       ? sortInboxThreadsByReturn(active, inboxObservation.returnedAt)
       : sortThreadsForSidebar(active);
   return {
+    attentionThreads: sortedAttention,
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
         ? sortedPinned
@@ -1394,6 +1447,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const {
     workingShelfEnabled,
+    attentionThreads,
     pinnedThreads,
     draggableThreadKeys,
     activeReorderableThreadKeys,
@@ -1414,12 +1468,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSnoozedShelf,
     workingShelfExpanded,
     toggleWorkingShelf,
+    attentionShelfExpanded,
+    toggleAttentionShelf,
     projectFolders,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
+    visibleAttentionThreads,
     orderedThreadKeys,
     threadByKey,
     settledThreadKeys,
@@ -1852,6 +1909,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isContextDrag =
     projectFolders !== null ||
     dragState?.contextDrag === true ||
+    dragState?.activeSection === "attention" ||
     dragState?.activeSection === "working";
   const dragTargetSection = isContextDrag ? null : (dragState?.targetSection ?? null);
   const finishThreadDrag = (started: boolean) => {
@@ -2041,7 +2099,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const viewport = list?.closest('[data-slot="scroll-area-viewport"]');
     dragScrollRef.current = viewport ? { viewport, top: viewport.scrollTop } : null;
     const header = list?.querySelector<HTMLElement>('[data-testid="sidebar-pinned-header"]');
-    if (list && header && activeSection !== "working") {
+    if (list && header && activeSection !== "working" && activeSection !== "attention") {
       const listRect = list.getBoundingClientRect();
       const scale = list.offsetWidth > 0 ? listRect.width / list.offsetWidth : 1;
       dragLabelOffsetRef.current =
@@ -2072,7 +2130,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
     if (
       !hasProjectFolders &&
-      pinnedThreads.length +
+      attentionThreads.length +
+        pinnedThreads.length +
         activeThreads.length +
         workingThreads.length +
         snoozedThreads.length +
@@ -2082,6 +2141,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return [];
     }
     const items: SidebarListItem[] = [];
+    if (attentionThreads.length > 0) {
+      items.push({ kind: "marker", marker: "attention-header" });
+      items.push(...rowsOf(visibleAttentionThreads, "attention"));
+    }
     if (workingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
       items.push(...rowsOf(visibleWorkingThreads, "working"));
@@ -2141,9 +2204,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     dragState === null && sidebarListItems.length + visibleDraftSessionCount > 0;
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
-  const shelfExpansionKey = [workingShelfExpanded, snoozedShelfExpanded, settledShelfExpanded].join(
-    ":",
-  );
+  const shelfExpansionKey = [
+    attentionShelfExpanded,
+    workingShelfExpanded,
+    snoozedShelfExpanded,
+    settledShelfExpanded,
+  ].join(":");
   const previousShelfExpansionKeyRef = useRef(shelfExpansionKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
@@ -3566,7 +3632,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           {!isSearchingThreads &&
           !hasProjectFolders &&
           visibleDraftSessionCount === 0 &&
-          pinnedThreads.length +
+          attentionThreads.length +
+            pinnedThreads.length +
             activeThreads.length +
             workingThreads.length +
             snoozedThreads.length ===
@@ -3648,7 +3715,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
                       const isCard =
-                        section === "active" || section === "pinned" || section === "working";
+                        section === "attention" ||
+                        section === "active" ||
+                        section === "pinned" ||
+                        section === "working";
                       const rowVariant = folderRow
                         ? folderRowsMultiline
                           ? "folder-multiline"
@@ -3671,7 +3741,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           layout={rowLayout}
                           navigationParent={
                             folderRow ??
-                            (section === "working" || section === "snoozed" || section === "settled"
+                            (section === "attention" ||
+                            section === "working" ||
+                            section === "snoozed" ||
+                            section === "settled"
                               ? `shelf:${section}`
                               : undefined)
                           }
@@ -3875,11 +3948,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           break;
+                        case "attention-header":
+                          items.push(
+                            <SidebarSectionHeader
+                              key="attention-shelf-header"
+                              marker="attention-header"
+                              label={gt({ context: "sidebar section" })`Needs attention`}
+                              count={attentionThreads.length}
+                              toggle={{
+                                expanded: attentionShelfExpanded,
+                                onToggle: toggleAttentionShelf,
+                              }}
+                            />,
+                          );
+                          break;
                         case "working-header":
                           items.push(
                             <SidebarSectionHeader
                               key="working-shelf-header"
                               marker="working-header"
+                              {...(attentionThreads.length > 0 ? { className: "mt-2" } : {})}
                               label={gt({ context: "sidebar section" })`Working`}
                               count={workingThreads.length}
                               toggle={{

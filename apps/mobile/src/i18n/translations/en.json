@@ -11401,6 +11401,19 @@
   "52bae2226f9ab016": "Delete",
   "b4ed06cfd051c3f4": "Wake thread",
   "d49a2e7210b8429e": "Archive",
+  "1ae043b75032e147": "Needs attention",
+  "67c8da2e43c879e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread needing attention"],
+        "other": [["count"], " threads needing attention"]
+      }
+    ]
+  ],
+  "8be1390fa6f493b4": "Collapses the threads needing attention.",
+  "5c773649353d68a8": "Expands the threads needing attention.",
   "d5b0e09ba936e07b": "Working",
   "d6b473a058bd2034": [
     [

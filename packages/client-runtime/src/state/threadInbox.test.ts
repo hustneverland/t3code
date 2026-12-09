@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import {
   createInboxReturnTracker,
+  hasUnseenThreadCompletion,
+  isThreadNeedsAttention,
   isThreadWorking,
+  resolveThreadAttentionRank,
+  sortAttentionThreads,
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "./threadInbox.ts";
@@ -289,5 +293,114 @@ describe("sortWorkingThreadsBySend", () => {
     expect(
       sortWorkingThreadsBySend([launched, sentFirst, sentLast]).map((thread) => thread.id),
     ).toEqual(["sent-last", "sent-first", "launched"]);
+  });
+});
+
+describe("thread attention classification and ordering", () => {
+  const completedRun = (
+    completedAt: string,
+    status: "completed" | "failed" | "interrupted" = "completed",
+  ) => ({
+    runId: RunId.make(`run:${completedAt}`),
+    status,
+    requestedAt: "2026-06-01T00:00:00.000Z",
+    startedAt: "2026-06-01T00:00:00.000Z",
+    completedAt,
+    assistantMessageId: null,
+  });
+
+  it("classifies action-required, unseen failures, unseen completions, and unseen wakes", () => {
+    const approval = { ...thread("approval", false), hasPendingApprovals: true };
+    const inputNeeded = { ...thread("input", false), hasPendingUserInput: true };
+    const planReady = {
+      ...thread("plan", false),
+      interactionMode: "plan" as const,
+      hasActionableProposedPlan: true,
+    };
+    const failedUnread = {
+      ...thread("failed-unread", false),
+      latestRun: completedRun("2026-06-01T02:00:00.000Z", "failed"),
+      lastVisitedAt: "2026-06-01T01:00:00.000Z",
+    };
+    const failedRead = {
+      ...failedUnread,
+      lastVisitedAt: "2026-06-01T03:00:00.000Z",
+    };
+    const doneUnread = {
+      ...thread("done-unread", false),
+      latestRun: completedRun("2026-06-01T02:00:00.000Z", "completed"),
+      lastVisitedAt: "2026-06-01T01:00:00.000Z",
+    };
+    const doneRead = {
+      ...doneUnread,
+      lastVisitedAt: "2026-06-01T02:00:00.000Z",
+    };
+    const interrupted = {
+      ...thread("interrupted", false),
+      latestRun: completedRun("2026-06-01T02:00:00.000Z", "interrupted"),
+      lastVisitedAt: "2026-06-01T01:00:00.000Z",
+    };
+    const legacyUnvisited = {
+      ...thread("legacy", false),
+      latestRun: completedRun("2026-06-01T02:00:00.000Z", "completed"),
+      lastVisitedAt: null,
+    };
+
+    expect(resolveThreadAttentionRank(approval)).toBe(0);
+    expect(resolveThreadAttentionRank(inputNeeded)).toBe(0);
+    expect(resolveThreadAttentionRank(planReady)).toBe(0);
+    expect(resolveThreadAttentionRank(failedUnread)).toBe(1);
+    expect(resolveThreadAttentionRank(failedRead)).toBeNull();
+    expect(resolveThreadAttentionRank(doneUnread)).toBe(2);
+    expect(resolveThreadAttentionRank(doneRead)).toBeNull();
+    expect(resolveThreadAttentionRank(interrupted)).toBeNull();
+    expect(hasUnseenThreadCompletion(legacyUnvisited)).toBe(false);
+    expect(hasUnseenThreadCompletion(legacyUnvisited, { observedReturnAt: 100 })).toBe(true);
+    expect(isThreadNeedsAttention(doneUnread)).toBe(true);
+    expect(isThreadNeedsAttention(doneRead)).toBe(false);
+
+    const woken = {
+      ...thread("woken", false),
+      snoozedAt: "2026-06-01T01:00:00.000Z",
+      snoozedUntil: "2026-06-01T02:00:00.000Z",
+      lastVisitedAt: "2026-06-01T01:30:00.000Z",
+    };
+    expect(resolveThreadAttentionRank(woken, { now: "2026-06-01T02:05:00.000Z" })).toBe(2);
+    expect(
+      resolveThreadAttentionRank(
+        { ...woken, lastVisitedAt: "2026-06-01T02:05:00.000Z" },
+        { now: "2026-06-01T02:05:00.000Z" },
+      ),
+    ).toBeNull();
+  });
+
+  it("orders attention threads by urgency rank first, then newest activity", () => {
+    const doneNew = {
+      ...thread("done-new", false),
+      createdAt: "2026-06-01T00:00:00.000Z",
+      latestRun: completedRun("2026-06-01T05:00:00.000Z", "completed"),
+      lastVisitedAt: "2026-06-01T01:00:00.000Z",
+    };
+    const doneOld = {
+      ...thread("done-old", false),
+      createdAt: "2026-06-01T00:00:00.000Z",
+      latestRun: completedRun("2026-06-01T03:00:00.000Z", "completed"),
+      lastVisitedAt: "2026-06-01T01:00:00.000Z",
+    };
+    const failed = {
+      ...thread("failed", false),
+      createdAt: "2026-06-01T00:00:00.000Z",
+      latestRun: completedRun("2026-06-01T02:00:00.000Z", "failed"),
+      lastVisitedAt: "2026-06-01T01:00:00.000Z",
+    };
+    const approval = {
+      ...thread("approval", false),
+      createdAt: "2026-06-01T00:00:00.000Z",
+      hasPendingApprovals: true,
+    };
+
+    expect(
+      sortAttentionThreads([doneOld, doneNew, failed, approval]).map((item) => item.id),
+    ).toEqual(["approval", "failed", "done-new", "done-old"]);
   });
 });

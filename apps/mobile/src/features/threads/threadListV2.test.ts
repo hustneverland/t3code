@@ -1875,25 +1875,29 @@ describe("Working section beta", () => {
   const ids = (layout: ReturnType<typeof buildThreadListV2Items>) =>
     layout.items.map((item) => item.thread.id);
 
-  it("folds unpinned working threads into a collapsed shelf", () => {
+  it("surfaces attention threads above Working and Pinned, and folds unpinned working threads", () => {
     const layout = build();
     expect(ids(layout)).toEqual([
+      "asks-approval",
       "pinned-working",
       "finished-late",
-      "asks-approval",
       "finished-early",
     ]);
+    expect(layout.attentionCount).toBe(1);
+    expect(layout.attentionVisibleCount).toBe(1);
+    expect(layout.attentionShelfHeaderIndex).toBe(0);
     expect(layout.workingCount).toBe(1);
     expect(layout.workingVisibleCount).toBe(0);
-    expect(layout.workingShelfHeaderIndex).toBe(0);
+    expect(layout.workingShelfHeaderIndex).toBe(1);
 
     const off = build({ workingShelfEnabled: false });
     expect(ids(off)).toContain("working");
+    expect(off.attentionCount).toBe(0);
     expect(off.workingCount).toBe(0);
     expect(off.workingVisibleCount).toBe(0);
   });
 
-  it("preserves pins and Working membership across connection loss and recovery", () => {
+  it("preserves pins, Attention, and Working membership across connection loss and recovery", () => {
     const before = build({ workingShelfExpanded: true });
     for (const connectionPhase of ["reconnecting", "offline", "connected"] as const) {
       const layout = build({
@@ -1901,10 +1905,12 @@ describe("Working section beta", () => {
         threads: threads.map((thread) => ({ ...thread, connectionPhase })),
       });
       expect(ids(layout)).toEqual(ids(before));
+      expect(layout.attentionCount).toBe(before.attentionCount);
       expect(layout.workingCount).toBe(before.workingCount);
-      expect(layout.items[0]?.thread.id).toBe("working");
-      expect(layout.items[1]?.thread.id).toBe("pinned-working");
-      expect(layout.items[1]?.thread.runtime?.status).toBe("running");
+      expect(layout.items[0]?.thread.id).toBe("asks-approval");
+      expect(layout.items[1]?.thread.id).toBe("working");
+      expect(layout.items[2]?.thread.id).toBe("pinned-working");
+      expect(layout.items[2]?.thread.runtime?.status).toBe("running");
     }
   });
 
@@ -1936,12 +1942,109 @@ describe("Working section beta", () => {
     }
   });
 
-  it("orders the inbox by the latest return this device observed", () => {
+  it("orders the inbox by the latest return this device observed and promotes unseen returns to Attention", () => {
+    const readEarly = {
+      ...finishedAt("finished-early", "2026-06-01T01:00:00.000Z"),
+      lastVisitedAt: "2026-06-01T04:00:00.000Z",
+    };
+    const readLate = {
+      ...finishedAt("finished-late", "2026-06-01T03:00:00.000Z"),
+      lastVisitedAt: "2026-06-01T04:00:00.000Z",
+    };
     const layout = build({
+      threads: [readEarly, readLate],
       inboxReturnAt: (thread) =>
         thread.id === "finished-early" ? Date.parse("2026-06-01T04:00:00.000Z") : undefined,
     });
-    expect(ids(layout).slice(1)).toEqual(["finished-early", "finished-late", "asks-approval"]);
+    expect(ids(layout)).toEqual(["finished-early", "finished-late"]);
+
+    const unreadReturned = build({
+      inboxReturnAt: (thread) =>
+        thread.id === "finished-early" ? Date.parse("2026-06-01T04:00:00.000Z") : undefined,
+    });
+    expect(ids(unreadReturned)).toEqual([
+      "asks-approval",
+      "finished-early",
+      "pinned-working",
+      "finished-late",
+    ]);
+    expect(unreadReturned.attentionCount).toBe(2);
+  });
+
+  it("emits attention shelf above working, pinned, and recent, and returns read items to their home section", () => {
+    const unreadDone = {
+      ...finishedAt("unread-done", "2026-06-01T03:00:00.000Z"),
+      lastVisitedAt: "2026-06-01T01:00:00.000Z",
+    };
+    const pinnedApproval = makeThread({
+      id: ThreadId.make("pinned-approval"),
+      title: "pinned-approval",
+      pinnedAt: "2026-06-01T00:00:00.000Z",
+      hasPendingApprovals: true,
+    });
+    const active = makeThread({
+      id: ThreadId.make("active"),
+      title: "active",
+      createdAt: "2026-06-01T00:00:00.000Z",
+    });
+    const layout = buildThreadListV2Items({
+      threads: [
+        active,
+        makeThread({ id: ThreadId.make("pinned"), title: "pinned", pinnedAt: NOW }),
+        makeThread({ id: ThreadId.make("working"), title: "working", runtime: running }),
+        unreadDone,
+        pinnedApproval,
+      ],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfExpanded: true,
+      attentionShelfExpanded: true,
+    });
+    const tokens = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      attentionCount: layout.attentionCount,
+      attentionVisibleCount: layout.attentionVisibleCount,
+      attentionShelfExpanded: true,
+      attentionShelfHeaderIndex: layout.attentionShelfHeaderIndex,
+      workingCount: layout.workingCount,
+      workingVisibleCount: layout.workingVisibleCount,
+      workingShelfExpanded: true,
+      workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+      pinnedHeaderIndex: layout.pinnedHeaderIndex,
+      activeHeaderIndex: layout.activeHeaderIndex,
+    }).map((item) => (item.type === "v2-thread" ? item.item.thread.id : item.type));
+
+    expect(tokens).toEqual([
+      "v2-attention-shelf",
+      "pinned-approval",
+      "unread-done",
+      "v2-working-shelf",
+      "working",
+      "v2-pinned-divider",
+      "pinned",
+      "v2-active-divider",
+      "active",
+    ]);
+
+    const afterRead = buildThreadListV2Items({
+      threads: [
+        active,
+        makeThread({ id: ThreadId.make("pinned"), title: "pinned", pinnedAt: NOW }),
+        { ...unreadDone, lastVisitedAt: "2026-06-01T03:00:00.000Z" },
+        { ...pinnedApproval, hasPendingApprovals: false },
+      ],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfExpanded: true,
+      attentionShelfExpanded: true,
+    });
+    expect(afterRead.attentionCount).toBe(0);
+    expect(ids(afterRead)).toEqual(["pinned", "pinned-approval", "unread-done", "active"]);
   });
 
   it("places the shelf at the top after queued tasks and before active, snoozed, and settled threads", () => {

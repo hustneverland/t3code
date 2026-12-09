@@ -360,7 +360,7 @@ const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
 function ThreadListV2Section(props: {
   readonly label: string;
   readonly pane?: "screen" | "sidebar";
-  readonly tone?: "default" | "snoozed" | "working";
+  readonly tone?: "default" | "attention" | "snoozed" | "working";
   readonly disclosure?: {
     readonly expanded: boolean;
     readonly disabled?: boolean;
@@ -369,6 +369,7 @@ function ThreadListV2Section(props: {
     readonly accessibilityHint: string;
   };
 }) {
+  const attention = props.tone === "attention";
   const snoozed = props.tone === "snoozed";
   const working = props.tone === "working";
   const sidebarPane = props.pane === "sidebar";
@@ -381,13 +382,15 @@ function ThreadListV2Section(props: {
       <Text
         className={cn(
           "text-xs font-t3-medium",
-          sidebarPane
-            ? "text-drawer-foreground-muted"
-            : working
-              ? "text-primary-text"
-              : snoozed
-                ? "text-foreground-secondary"
-                : "text-foreground-tertiary",
+          attention
+            ? "text-warning-foreground"
+            : sidebarPane
+              ? "text-drawer-foreground-muted"
+              : working
+                ? "text-primary-text"
+                : snoozed
+                  ? "text-foreground-secondary"
+                  : "text-foreground-tertiary",
         )}
       >
         {props.label}
@@ -395,11 +398,13 @@ function ThreadListV2Section(props: {
       <View
         className={cn(
           "h-px flex-1",
-          snoozed || (working && !sidebarPane)
-            ? "bg-primary/20"
-            : sidebarPane
-              ? "bg-drawer-border"
-              : "bg-border",
+          attention
+            ? "bg-warning-border"
+            : snoozed || (working && !sidebarPane)
+              ? "bg-primary/20"
+              : sidebarPane
+                ? "bg-drawer-border"
+                : "bg-border",
         )}
       />
       {props.disclosure ? (
@@ -459,6 +464,19 @@ type ThreadListV2ShelfHeaderProps = {
 const TRIAGE_MENU_ACTION_IDS = new Set(["settle", "snooze", "unsettle", "unsnooze"]);
 
 const SHELF_COPY = {
+  attention: {
+    label: msg({ context: "thread list section" })`Needs attention`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} thread needing attention`,
+          other: part`${{ count }} threads needing attention`,
+        },
+      )}`,
+    collapse: msg("Collapses the threads needing attention."),
+    expand: msg("Expands the threads needing attention."),
+  },
   working: {
     label: msg({ context: "thread list section" })`Working`,
     count: ({ count }: { count: number }) =>
@@ -522,6 +540,12 @@ function ThreadListV2ShelfHeader(
     />
   );
 }
+
+export const ThreadListV2AttentionShelfHeader = memo(function ThreadListV2AttentionShelfHeader(
+  props: ThreadListV2ShelfHeaderProps,
+) {
+  return <ThreadListV2ShelfHeader {...props} kind="attention" />;
+});
 
 export const ThreadListV2WorkingShelfHeader = memo(function ThreadListV2WorkingShelfHeader(
   props: ThreadListV2ShelfHeaderProps,

@@ -1,7 +1,13 @@
 // @effect-diagnostics globalTimers:off - Shelf placement timers run in web and native clients, outside an Effect runtime.
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import { toSortableTimestamp } from "./threadSort.ts";
-import { effectiveSnoozed } from "./threadSettled.ts";
+import {
+  effectiveSnoozed,
+  hasUnseenRunFailure,
+  isThreadWokeUnseen,
+  threadWokeAt,
+  type ThreadSnoozeShell,
+} from "./threadSettled.ts";
 
 type WorkingThreadInput = Pick<
   EnvironmentThreadShell,
@@ -56,21 +62,139 @@ type InboxThreadInput = Pick<
   "id" | "environmentId" | "createdAt" | "unsettledAt" | "latestRun"
 >;
 
+export type ThreadAttentionInput = WorkingThreadInput &
+  Partial<
+    Pick<
+      EnvironmentThreadShell,
+      | "lastVisitedAt"
+      | "pendingGuestMessageCount"
+      | "pendingUserInputAt"
+      | "snoozedAt"
+      | "snoozedUntil"
+      | "source"
+    >
+  >;
+
+export function hasUnseenThreadCompletion(
+  thread: Pick<EnvironmentThreadShell, "latestRun"> & {
+    readonly lastVisitedAt?: string | null | undefined;
+  },
+  options?: { readonly observedReturnAt?: number | undefined },
+): boolean {
+  const completedAt = thread.latestRun?.completedAt;
+  if (!completedAt) return false;
+  const status = thread.latestRun?.status;
+  if (status === "interrupted" || status === "cancelled" || status === "failed") {
+    return false;
+  }
+  const completedAtMs = Date.parse(completedAt);
+  if (Number.isNaN(completedAtMs)) return false;
+  if (!thread.lastVisitedAt) return options?.observedReturnAt !== undefined;
+  const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
+  if (Number.isNaN(lastVisitedAtMs)) return true;
+  return completedAtMs > lastVisitedAtMs;
+}
+
+export type ThreadAttentionRank = 0 | 1 | 2;
+
+export function resolveThreadAttentionRank(
+  thread: ThreadAttentionInput,
+  options?: {
+    readonly now?: string | undefined;
+    readonly observedReturnAt?: number | undefined;
+  },
+): ThreadAttentionRank | null {
+  if (
+    thread.hasPendingApprovals ||
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest != null ||
+    (thread.pendingGuestMessageCount ?? 0) > 0 ||
+    (thread.interactionMode === "plan" && thread.hasActionableProposedPlan)
+  ) {
+    return 0;
+  }
+  if (
+    hasUnseenRunFailure(thread) ||
+    (thread.runtime?.status === "failed" && thread.latestRun?.status !== "failed")
+  ) {
+    return 1;
+  }
+  if (hasUnseenThreadCompletion(thread, { observedReturnAt: options?.observedReturnAt })) {
+    return 2;
+  }
+  if (options?.now !== undefined) {
+    const wokeAt = threadWokeAt(thread as ThreadSnoozeShell, { now: options.now });
+    if (
+      isThreadWokeUnseen({
+        wokeAt,
+        settled: false,
+        lastVisitedAt: thread.lastVisitedAt,
+        latestRunCompletedAt: thread.latestRun?.completedAt ?? null,
+      })
+    ) {
+      return 2;
+    }
+  }
+  return null;
+}
+
+export function isThreadNeedsAttention(
+  thread: ThreadAttentionInput,
+  options?: {
+    readonly now?: string | undefined;
+    readonly observedReturnAt?: number | undefined;
+  },
+): boolean {
+  return resolveThreadAttentionRank(thread, options) !== null;
+}
+
+function inboxReturnTimestamp<T extends InboxThreadInput>(
+  thread: T,
+  observedReturnAt?: (thread: T) => number | undefined,
+): number {
+  return Math.max(
+    toSortableTimestamp(thread.createdAt) ?? 0,
+    toSortableTimestamp(thread.unsettledAt ?? undefined) ?? 0,
+    toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0,
+    toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0,
+    observedReturnAt?.(thread) ?? 0,
+  );
+}
+
+export function sortAttentionThreads<T extends InboxThreadInput & ThreadAttentionInput>(
+  threads: readonly T[],
+  options?: {
+    readonly now?: string | undefined;
+    readonly observedReturnAt?: (thread: T) => number | undefined;
+  },
+): T[] {
+  const ranks = new Map(
+    threads.map((thread) => [
+      thread,
+      resolveThreadAttentionRank(thread, {
+        now: options?.now,
+        observedReturnAt: options?.observedReturnAt?.(thread),
+      }) ?? 2,
+    ]),
+  );
+  const timestamps = new Map(
+    threads.map((thread) => [thread, inboxReturnTimestamp(thread, options?.observedReturnAt)]),
+  );
+  return [...threads].sort(
+    (left, right) =>
+      ranks.get(left)! - ranks.get(right)! ||
+      timestamps.get(right)! - timestamps.get(left)! ||
+      left.id.localeCompare(right.id) ||
+      left.environmentId.localeCompare(right.environmentId),
+  );
+}
+
 export function sortInboxThreadsByReturn<T extends InboxThreadInput>(
   threads: readonly T[],
   observedReturnAt?: (thread: T) => number | undefined,
 ): T[] {
   const timestamps = new Map(
-    threads.map((thread) => [
-      thread,
-      Math.max(
-        toSortableTimestamp(thread.createdAt) ?? 0,
-        toSortableTimestamp(thread.unsettledAt ?? undefined) ?? 0,
-        toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0,
-        toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0,
-        observedReturnAt?.(thread) ?? 0,
-      ),
-    ]),
+    threads.map((thread) => [thread, inboxReturnTimestamp(thread, observedReturnAt)]),
   );
   return sortNewestFirst(threads, timestamps);
 }

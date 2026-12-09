@@ -121,7 +121,7 @@ export function SidebarDragBoundary(props: {
 }
 
 export function SidebarSectionHeader(props: {
-  marker: "working-header" | "snoozed-header" | "settled-header";
+  marker: "attention-header" | "working-header" | "snoozed-header" | "settled-header";
   label: string;
   /** A muted trailing count. */
   count: number;
@@ -131,12 +131,21 @@ export function SidebarSectionHeader(props: {
   toggle: { expanded: boolean; onToggle: () => void };
 }) {
   const shelf =
-    props.marker === "working-header"
-      ? "working"
-      : props.marker === "snoozed-header"
-        ? "snoozed"
-        : "settled";
-  const restingTone = shelf === "working" ? "working" : shelf === "snoozed" ? "snoozed" : "muted";
+    props.marker === "attention-header"
+      ? "attention"
+      : props.marker === "working-header"
+        ? "working"
+        : props.marker === "snoozed-header"
+          ? "snoozed"
+          : "settled";
+  const restingTone =
+    shelf === "attention"
+      ? "attention"
+      : shelf === "working"
+        ? "working"
+        : shelf === "snoozed"
+          ? "snoozed"
+          : "muted";
   return (
     <SortableSidebarMarker
       marker={props.marker}

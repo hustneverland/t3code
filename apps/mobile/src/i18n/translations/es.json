@@ -11597,6 +11597,19 @@
   "52bae2226f9ab016": "Eliminar",
   "b4ed06cfd051c3f4": "Reactivar hilo",
   "d49a2e7210b8429e": "Archivar",
+  "1ae043b75032e147": "Requiere atención",
+  "67c8da2e43c879e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo que requiere atención"],
+        "other": [["count"], " hilos que requieren atención"]
+      }
+    ]
+  ],
+  "8be1390fa6f493b4": "Contrae los hilos que requieren atención.",
+  "5c773649353d68a8": "Expande los hilos que requieren atención.",
   "d5b0e09ba936e07b": "En curso",
   "d6b473a058bd2034": [
     [

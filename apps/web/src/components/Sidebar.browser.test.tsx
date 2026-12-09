@@ -24,6 +24,7 @@ import {
   type LocalApi,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -218,10 +219,26 @@ it("shows the selected environment's threads and can return to all environments"
   await expect.element(screen.getByText("Local conversation")).toBeVisible();
 });
 
-it("shows Working, Pinned, and Recent section headers in Chinese", async () => {
+it("shows Needs attention, Working, Pinned, and Recent section headers in Chinese", async () => {
   const local = project("local-project");
   vi.mocked(useProjects).mockReturnValue([local]);
   vi.mocked(useQuietThreadShells).mockReturnValue([
+    makeThreadFixture({
+      id: ThreadId.make("attention-thread"),
+      projectId: local.id,
+      environmentId: local.environmentId,
+      title: "Unread done task",
+      runtime: null,
+      lastVisitedAt: "2026-06-01T11:00:00.000Z",
+      latestRun: {
+        runId: RunId.make("run-done"),
+        status: "completed",
+        requestedAt: "2026-06-01T11:30:00.000Z",
+        startedAt: "2026-06-01T11:30:00.000Z",
+        completedAt: "2026-06-01T12:00:00.000Z",
+        assistantMessageId: null,
+      },
+    }),
     makeThreadFixture({
       id: ThreadId.make("working-thread"),
       projectId: local.id,
@@ -257,16 +274,22 @@ it("shows Working, Pinned, and Recent section headers in Chinese", async () => {
     { locale: "zh" },
   );
 
+  const attentionHeader = screen.getByTestId("sidebar-attention-header");
   const workingHeader = screen.getByTestId("sidebar-working-header");
   const pinnedHeader = screen.getByTestId("sidebar-pinned-header");
   const recentHeader = screen.getByTestId("sidebar-pinned-divider");
+  await expect.element(attentionHeader).toHaveTextContent("待处理1");
   await expect.element(workingHeader).toHaveTextContent("进行中1");
   await expect.element(pinnedHeader).toHaveTextContent("置顶");
   await expect.element(recentHeader).toHaveTextContent("最近");
 
+  const attentionEl = attentionHeader.element();
   const workingEl = workingHeader.element();
   const pinnedEl = pinnedHeader.element();
   const recentEl = recentHeader.element();
+  expect(
+    Boolean(attentionEl.compareDocumentPosition(workingEl) & Node.DOCUMENT_POSITION_FOLLOWING),
+  ).toBe(true);
   expect(
     Boolean(workingEl.compareDocumentPosition(pinnedEl) & Node.DOCUMENT_POSITION_FOLLOWING),
   ).toBe(true);

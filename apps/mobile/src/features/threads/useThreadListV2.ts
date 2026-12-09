@@ -83,6 +83,7 @@ export function useThreadListV2(input: {
   readonly shelfPreferencesLoaded: boolean;
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
+  readonly attentionShelfExpanded: boolean;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
@@ -170,6 +171,7 @@ export function useThreadListV2(input: {
         now: layoutTime,
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
+        attentionShelfExpanded: input.attentionShelfExpanded,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
@@ -202,6 +204,7 @@ export function useThreadListV2(input: {
       layoutTime,
       workingShelfEnabled,
       input.workingShelfExpanded,
+      input.attentionShelfExpanded,
       inbox.returnedAt,
       inbox.isWorking,
       input.snoozedShelfExpanded,
@@ -237,6 +240,10 @@ export function useThreadListV2(input: {
       buildThreadListV2ListItems({
         items: layout.items,
         pendingTasks,
+        attentionCount: layout.attentionCount,
+        attentionVisibleCount: layout.attentionVisibleCount,
+        attentionShelfExpanded: input.attentionShelfExpanded,
+        attentionShelfHeaderIndex: layout.attentionShelfHeaderIndex,
         workingCount: layout.workingCount,
         workingVisibleCount: layout.workingVisibleCount,
         workingShelfExpanded: input.workingShelfExpanded,
@@ -259,6 +266,7 @@ export function useThreadListV2(input: {
     [
       layout,
       pendingTasks,
+      input.attentionShelfExpanded,
       input.workingShelfExpanded,
       input.snoozedShelfExpanded,
       input.settledShelfExpanded,

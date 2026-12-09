@@ -1272,6 +1272,28 @@ describe("Working shelf (beta)", () => {
       });
     });
 
+    it("never drops into the Attention shelf above Working and Pinned", () => {
+      const attentionFirst: readonly SidebarListItem[] = [
+        marker("attention-header"),
+        row("n1", "attention"),
+        ...items.slice(5, 7),
+        ...items.slice(0, 5),
+        ...items.slice(7),
+      ];
+      expect(
+        resolveSidebarDropTarget(attentionFirst, "a1", sidebarMarkerId("attention-header")),
+      ).toBeNull();
+      expect(resolveSidebarDropTarget(attentionFirst, "a1", "n1")).toBeNull();
+      expect(resolveSidebarDropVerb("active", "attention")).toBeNull();
+      expect(
+        resolveSidebarDropTarget(attentionFirst, "a1", sidebarMarkerId("pinned-header")),
+      ).toEqual({
+        section: "pinned",
+        pinnedOrder: ["a1", "p1"],
+        activeOrder: ["a2"],
+      });
+    });
+
     it.each([
       ["pinned", "p1"],
       ["active", "a2"],

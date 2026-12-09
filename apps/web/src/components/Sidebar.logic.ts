@@ -202,7 +202,7 @@ export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
 
 // Snoozed rows cannot accept drops without a wake time. Working rows only drag out as chat context.
 
-export type SidebarSection = "pinned" | "active" | "working" | "snoozed" | "settled";
+export type SidebarSection = "attention" | "pinned" | "active" | "working" | "snoozed" | "settled";
 
 export function resolveSidebarThreadSection(input: {
   readonly snoozed: boolean;
@@ -218,6 +218,7 @@ export function resolveSidebarThreadSection(input: {
 const SIDEBAR_MARKER_PREFIX = "sidebar-marker-";
 
 export type SidebarListMarker =
+  | "attention-header"
   | "pinned-header"
   | "active-placeholder"
   | "settled-placeholder"
@@ -239,6 +240,7 @@ export function sidebarListItemId(item: SidebarListItem): string {
 }
 
 const SECTION_BY_MARKER: Readonly<Partial<Record<SidebarListMarker, SidebarSection>>> = {
+  "attention-header": "attention",
   "pinned-header": "pinned",
   "pinned-divider": "active",
   "working-header": "working",
@@ -270,8 +272,13 @@ export function resolveSidebarDropTarget(
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
   if (activeIndex === -1 || overIndex === -1 || items[activeIndex]?.kind !== "thread") return null;
-  if (overIndex === 0 && overId === sidebarMarkerId("working-header")) return null;
-  // The top of the pinned group is below Working when that shelf is visible.
+  if (
+    overIndex === 0 &&
+    (overId === sidebarMarkerId("attention-header") || overId === sidebarMarkerId("working-header"))
+  ) {
+    return null;
+  }
+  // The top of the pinned group is below top shelves when visible.
   const slot =
     overId === sidebarMarkerId("pinned-header") && activeIndex > overIndex
       ? overIndex + 1
@@ -279,7 +286,7 @@ export function resolveSidebarDropTarget(
   const moved = items.filter((_, index) => index !== activeIndex);
   moved.splice(slot, 0, items[activeIndex]!);
   const section = sectionAtSidebarSlot(moved, slot);
-  if (section === "working" || section === "snoozed") return null;
+  if (section === "attention" || section === "working" || section === "snoozed") return null;
   const pinnedOrder: string[] = [];
   const activeOrder: string[] = [];
   let currentSection: SidebarSection = "pinned";
@@ -321,7 +328,9 @@ export function resolveSidebarDropVerb(
   from: SidebarSection,
   to: SidebarSection | null,
 ): SidebarDropVerb | null {
-  if (to === null || to === from || to === "working" || to === "snoozed") return null;
+  if (to === null || to === from || to === "attention" || to === "working" || to === "snoozed") {
+    return null;
+  }
   if (to === "pinned") return "pin";
   if (to === "settled") return "settle";
   if (from === "pinned") return "unpin";
@@ -406,7 +415,7 @@ export function planSidebarThreadDrop(input: {
     activeKeysById,
     activeReorderableKeys,
   } = input;
-  if (activeSection === "working") return { kind: "none" };
+  if (activeSection === "working" || activeSection === "attention") return { kind: "none" };
   if (input.supportsSettlement === false && (target.section === "settled" || activeSettled)) {
     return { kind: "none" };
   }
@@ -1174,6 +1183,8 @@ export function firstValidTimestampMs(
 
 export { sortActiveThreadsByOrderKey as sortThreadsForSidebar } from "@t3tools/client-runtime/state/thread-sort";
 export {
+  isThreadNeedsAttention,
+  sortAttentionThreads,
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";

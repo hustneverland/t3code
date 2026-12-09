@@ -25,7 +25,9 @@ import {
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import {
   createInboxReturnTracker,
+  isThreadNeedsAttention,
   isThreadWorking,
+  sortAttentionThreads,
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
@@ -485,6 +487,9 @@ export interface ThreadListV2Layout {
   readonly hiddenSettledCount: number;
   /** The settled rows the shelf may list, before its visible limit. */
   readonly listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly attentionCount: number;
+  readonly attentionVisibleCount: number;
+  readonly attentionShelfHeaderIndex: number | null;
   readonly workingCount: number;
   readonly workingVisibleCount: number;
   readonly workingShelfHeaderIndex: number | null;
@@ -520,6 +525,14 @@ export interface ThreadListV2PendingListItem {
   readonly pendingTask: PendingNewTask;
   readonly showPendingDivider: boolean;
   readonly showTrailingDivider: boolean;
+}
+
+export interface ThreadListV2AttentionShelfListItem {
+  readonly type: "v2-attention-shelf";
+  readonly key: "v2-attention-shelf";
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly disabled: boolean;
 }
 
 export interface ThreadListV2WorkingShelfListItem {
@@ -560,6 +573,7 @@ export interface ThreadListV2SettledShelfListItem {
 export type ThreadListV2ListItem =
   | ThreadListV2ThreadListItem
   | ThreadListV2PendingListItem
+  | ThreadListV2AttentionShelfListItem
   | ThreadListV2WorkingShelfListItem
   | ThreadListV2PinnedDividerListItem
   | ThreadListV2ActiveDividerListItem
@@ -572,6 +586,7 @@ export function isThreadListV2ListItem(value: {
   return (
     value.type === "v2-thread" ||
     value.type === "v2-pending" ||
+    value.type === "v2-attention-shelf" ||
     value.type === "v2-working-shelf" ||
     value.type === "v2-pinned-divider" ||
     value.type === "v2-active-divider" ||
@@ -610,6 +625,13 @@ export function threadListV2ListItemsAreEqual(
         previous.pendingTask === item.pendingTask &&
         previous.showPendingDivider === item.showPendingDivider &&
         previous.showTrailingDivider === item.showTrailingDivider
+      );
+    case "v2-attention-shelf":
+      return (
+        previous.type === "v2-attention-shelf" &&
+        previous.count === item.count &&
+        previous.expanded === item.expanded &&
+        previous.disabled === item.disabled
       );
     case "v2-working-shelf":
       return (
@@ -665,6 +687,10 @@ function resolveThreadListV2ItemTimeLabel(
 export function buildThreadListV2ListItems(input: {
   readonly items: ReadonlyArray<ThreadListV2Item>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
+  readonly attentionCount?: number;
+  readonly attentionVisibleCount?: number;
+  readonly attentionShelfExpanded?: boolean;
+  readonly attentionShelfHeaderIndex?: number | null;
   readonly workingCount?: number;
   readonly workingVisibleCount?: number;
   readonly workingShelfExpanded?: boolean;
@@ -724,6 +750,9 @@ export function buildThreadListV2ListItems(input: {
     showPendingDivider: index === 0,
     showTrailingDivider: false,
   }));
+  const attentionCount = input.attentionCount ?? 0;
+  const attentionVisibleCount = input.attentionVisibleCount ?? 0;
+  const attentionShelfHeaderIndex = input.attentionShelfHeaderIndex ?? null;
   const workingCount = input.workingCount ?? 0;
   const workingVisibleCount = input.workingVisibleCount ?? 0;
   const workingShelfHeaderIndex = input.workingShelfHeaderIndex ?? null;
@@ -733,17 +762,35 @@ export function buildThreadListV2ListItems(input: {
   const settledShelfHeaderIndex = input.settledShelfHeaderIndex ?? null;
   const snoozedEnd = settledShelfHeaderIndex ?? threadItems.length;
   const activeEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
-  const workingStart = workingShelfHeaderIndex ?? 0;
-  const workingEnd =
-    workingShelfHeaderIndex !== null && workingCount > 0
-      ? Math.min(activeEnd, workingStart + workingVisibleCount)
-      : 0;
   const result: ThreadListV2ListItem[] = [...pendingItems];
   const shelfDisabled = input.shelfPreferencesLoading === true;
+  const hasAttentionShelf = attentionShelfHeaderIndex !== null && attentionCount > 0;
+  const attentionStart = attentionShelfHeaderIndex ?? 0;
+  const attentionEnd = hasAttentionShelf
+    ? Math.min(activeEnd, attentionStart + attentionVisibleCount)
+    : 0;
+  if (hasAttentionShelf) {
+    if (attentionStart > 0) {
+      result.push(...threadItems.slice(0, attentionStart));
+    }
+    result.push({
+      type: "v2-attention-shelf",
+      key: "v2-attention-shelf",
+      count: attentionCount,
+      expanded: input.attentionShelfExpanded !== false,
+      disabled: shelfDisabled,
+    });
+    result.push(...threadItems.slice(attentionStart, attentionEnd));
+  }
+  const afterAttention = hasAttentionShelf ? attentionEnd : 0;
   const hasWorkingShelf = workingShelfHeaderIndex !== null && workingCount > 0;
+  const workingStart = workingShelfHeaderIndex ?? afterAttention;
+  const workingEnd = hasWorkingShelf
+    ? Math.min(activeEnd, workingStart + workingVisibleCount)
+    : afterAttention;
   if (hasWorkingShelf) {
-    if (workingStart > 0) {
-      result.push(...threadItems.slice(0, workingStart));
+    if (workingStart > afterAttention) {
+      result.push(...threadItems.slice(afterAttention, workingStart));
     }
     result.push({
       type: "v2-working-shelf",
@@ -754,7 +801,7 @@ export function buildThreadListV2ListItems(input: {
     });
     result.push(...threadItems.slice(workingStart, workingEnd));
   }
-  const nonWorkingStart = hasWorkingShelf ? workingEnd : 0;
+  const nonWorkingStart = hasWorkingShelf ? workingEnd : afterAttention;
   const hasExplicitSectionDividers =
     input.pinnedHeaderIndex !== undefined || input.activeHeaderIndex !== undefined;
   if (hasExplicitSectionDividers) {
@@ -786,13 +833,13 @@ export function buildThreadListV2ListItems(input: {
     if (pinnedStart === null && activeStart === null && activeEnd > nonWorkingStart) {
       result.push(...threadItems.slice(nonWorkingStart, activeEnd));
     }
-  } else if (hasWorkingShelf) {
-    if (activeEnd > workingEnd) {
+  } else if (hasAttentionShelf || hasWorkingShelf) {
+    if (activeEnd > nonWorkingStart) {
       result.push({
         type: "v2-active-divider",
         key: "v2-active-divider",
       });
-      result.push(...threadItems.slice(workingEnd, activeEnd));
+      result.push(...threadItems.slice(nonWorkingStart, activeEnd));
     }
   } else {
     result.push(...threadItems.slice(0, activeEnd));
@@ -866,6 +913,7 @@ export function buildThreadListV2Items(input: {
   readonly now: string;
   readonly workingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
+  readonly attentionShelfExpanded?: boolean;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
   readonly snoozedShelfExpanded?: boolean;
@@ -896,6 +944,7 @@ export function buildThreadListV2Items(input: {
     : null;
 
   const workingShelfEnabled = input.workingShelfEnabled === true;
+  const attention: EnvironmentThreadShell[] = [];
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
   const working: EnvironmentThreadShell[] = [];
@@ -949,11 +998,21 @@ export function buildThreadListV2Items(input: {
     }
     const hasQueuedMessages =
       queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
+    const isWorkingFn = input.isWorking ?? isThreadWorking;
     if (supportsSettlement && thread.settledOverride === "settled" && !hasQueuedMessages) {
       settled.push(thread);
+    } else if (
+      workingShelfEnabled &&
+      !isWorkingFn(thread) &&
+      isThreadNeedsAttention(thread, {
+        now,
+        observedReturnAt: input.inboxReturnAt?.(thread),
+      })
+    ) {
+      attention.push(thread);
     } else if (thread.pinnedAt != null) {
       pinned.push(thread);
-    } else if (workingShelfEnabled && (input.isWorking ?? isThreadWorking)(thread)) {
+    } else if (workingShelfEnabled && isWorkingFn(thread)) {
       working.push(thread);
     } else {
       active.push(thread);
@@ -989,6 +1048,9 @@ export function buildThreadListV2Items(input: {
       })),
       hiddenSettledCount: 0,
       listedSettledThreads: [],
+      attentionCount: 0,
+      attentionVisibleCount: 0,
+      attentionShelfHeaderIndex: null,
       workingCount: 0,
       workingVisibleCount: 0,
       workingShelfHeaderIndex: null,
@@ -1003,6 +1065,10 @@ export function buildThreadListV2Items(input: {
     };
   }
 
+  const orderedAttention = sortAttentionThreads(attention, {
+    now,
+    observedReturnAt: input.inboxReturnAt,
+  });
   const orderedActive = workingShelfEnabled
     ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
     : applyPendingThreadOrder(sortThreadsForListV2(active), "active", pending);
@@ -1012,6 +1078,12 @@ export function buildThreadListV2Items(input: {
       parseTimestampMs(left.snoozedUntil ?? "") - parseTimestampMs(right.snoozedUntil ?? ""),
   );
   const selectedThreadKey = input.selectedThreadKey ?? null;
+  const visibleAttention =
+    input.attentionShelfExpanded !== false
+      ? orderedAttention
+      : orderedAttention.filter(
+          (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
+        );
   const visibleWorking =
     input.workingShelfExpanded === true
       ? orderedWorking
@@ -1050,6 +1122,17 @@ export function buildThreadListV2Items(input: {
         );
 
   const items: ThreadListV2Item[] = [];
+  const attentionShelfHeaderIndex = orderedAttention.length > 0 ? items.length : null;
+  for (const thread of visibleAttention) {
+    items.push({
+      thread,
+      variant: "card",
+      snoozed: false,
+      pinned: thread.pinnedAt != null,
+      wokeAt: resolveThreadListV2WokeAt(thread, { now }),
+      isLast: false,
+    });
+  }
   const workingShelfHeaderIndex = orderedWorking.length > 0 ? items.length : null;
   for (const thread of visibleWorking) {
     items.push({
@@ -1118,6 +1201,9 @@ export function buildThreadListV2Items(input: {
     items,
     hiddenSettledCount: Math.max(0, settledTotal - pagedSettled.length),
     listedSettledThreads: listedSettled,
+    attentionCount: orderedAttention.length,
+    attentionVisibleCount: visibleAttention.length,
+    attentionShelfHeaderIndex,
     workingCount: orderedWorking.length,
     workingVisibleCount: visibleWorking.length,
     workingShelfHeaderIndex,

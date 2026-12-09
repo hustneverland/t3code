@@ -11646,6 +11646,19 @@
   "52bae2226f9ab016": "Supprimer",
   "b4ed06cfd051c3f4": "Réveiller le fil",
   "d49a2e7210b8429e": "Archiver",
+  "1ae043b75032e147": "À traiter",
+  "67c8da2e43c879e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil à traiter"],
+        "other": [["count"], " fils à traiter"]
+      }
+    ]
+  ],
+  "8be1390fa6f493b4": "Réduit les fils à traiter.",
+  "5c773649353d68a8": "Développe les fils à traiter.",
   "d5b0e09ba936e07b": "En cours",
   "d6b473a058bd2034": [
     [
