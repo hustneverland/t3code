@@ -10,7 +10,8 @@ import { nextSnoozeWakeAfter } from "./threadListV2";
  * the ones the list shows as snoozed, only costs an extra render.
  */
 export function useThreadListNow(
-  threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>,
+  // Titles mark owners, whose missed check-ins are deadlines too.
+  threads: ReadonlyArray<{ readonly snoozedUntil?: string | null; readonly title?: string }>,
 ): string {
   const minuteMs = useNowMinuteMs();
   // The latest time returned. The next wake is searched after it, not after

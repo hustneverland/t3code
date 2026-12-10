@@ -39,6 +39,8 @@ import {
   getThreadListV2OrderedSection,
   layoutThreadListV2RowMenuActions,
   nextSnoozeWakeAfter,
+  resolveThreadArrangementSections,
+  threadListV2BelowTitle,
   threadListV2LayoutTime,
   threadListV2ShowsIdleOwnerStatus,
   resolveThreadListV2SnoozeMenuSelection,
@@ -2590,21 +2592,41 @@ describe("Owner shelf follow-ups", () => {
     expect(assignments!.some((assignment) => assignment.orderKey === "a1")).toBe(false);
   });
 
-  it("keeps a settled owner off the shelf even while a queued message holds it in the list", () => {
+  it("treats a settled owner with a queued message as reopened, on the Owners shelf only", () => {
     const settled = owner("owner-settled", "【负责人】已收口", {
       settledOverride: "settled",
       settledAt: "2026-06-01T07:00:00.000Z",
+      pinnedAt: null,
     });
+    const queuedThreadKeys = new Set([`${environmentId}:owner-settled`]);
     const layout = buildThreadListV2Items({
       threads: [settled],
       environmentId: null,
       searchQuery: "",
       now: NOW,
-      queuedThreadKeys: new Set([`${environmentId}:owner-settled`]),
+      queuedThreadKeys,
     });
-    expect(layout.ownerCount).toBe(0);
-    expect(layout.items[0]?.owner).not.toBe(true);
-    expect(ids(layout)).toEqual(["owner-settled"]);
+    // Sending un-settles it, so it lists where an open owner lists, not briefly in Recent.
+    expect(layout.ownerCount).toBe(1);
+    expect(layout.items[0]?.owner).toBe(true);
+    expect(layout.activeHeaderIndex).toBeNull();
+    expect(
+      getThreadListV2OrderedSection({
+        threads: [settled],
+        section: "active",
+        now: NOW,
+        queuedThreadKeys,
+      }),
+    ).toEqual([]);
+    // Without a queued message it stays settled.
+    const quiet = buildThreadListV2Items({
+      threads: [settled],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    expect(quiet.ownerCount).toBe(0);
+    expect(quiet.settledCount).toBe(1);
   });
 
   it("counts only approvals and questions as waiting, names prefix-only owners, and shows idle", () => {
@@ -2744,45 +2766,61 @@ describe("Owner shelf second review", () => {
     });
   });
 
-  it("moves pinned rows among the visible pinned section, stepping over rows in Needs attention", () => {
+  it("keeps owners out of every move path: list moves, pending refresh, and the arrange sheet", () => {
     const pinned = (id: string, key: string, extra: Partial<EnvironmentThreadShell> = {}) =>
       owner(id, id, { pinnedAt: NOW, pinOrderKey: key, ...extra });
-    const a = pinned("a", "a0");
-    const asking = pinned("asking", "a1", { hasPendingApprovals: true });
-    const b = pinned("b", "a2");
-    const threads = [a, asking, b];
-    const layout = buildThreadListV2Items({
-      threads,
-      environmentId: null,
-      searchQuery: "",
-      now: NOW,
-      workingShelfEnabled: true,
-    });
-    const visiblePinned = layout.items
-      .slice(layout.pinnedHeaderIndex ?? 0, layout.activeHeaderIndex ?? layout.items.length)
-      .map((item) => item.thread.id);
-    expect(visiblePinned).toEqual(["a", "b"]);
-    const ordered = getThreadListV2OrderedSection({
-      threads,
-      section: "pinned",
-      now: NOW,
-      workingShelfEnabled: true,
-    });
-    expect(ordered.map((thread) => thread.id)).toEqual(visiblePinned);
+    const threads = [
+      pinned("a", "a0"),
+      pinned("owner", "a1", { title: "【负责人】评审团" }),
+      pinned("asking", "a2", { hasPendingApprovals: true }),
+      pinned("b", "a3"),
+      owner("snoozed-owner", "【负责人】小睡", later),
+    ];
+    const ordered = getThreadListV2OrderedSection({ threads, section: "pinned", now: NOW });
+    const movedId = `${environmentId}:b`;
     const assignments = createThreadMovePlanner({
       ordered,
       allThreads: threads,
       section: "pinned",
       reorderableEnvironmentIds: new Set([environmentId]),
-    })(`${environmentId}:b`, "up");
+    })(movedId, "up");
     expect(assignments).not.toBeNull();
-    const keyOf = (id: string, stored: string) =>
-      assignments!.find((assignment) => assignment.id === `${environmentId}:${id}`)?.orderKey ??
-      stored;
-    expect(keyOf("b", "a2") < keyOf("a", "a0")).toBe(true);
-    expect(assignments!.some((assignment) => assignment.id === `${environmentId}:asking`)).toBe(
-      false,
+    const pending = createPendingThreadOrder({
+      section: "pinned",
+      ordered,
+      movedId,
+      direction: "up",
+      assignments: assignments!,
+    });
+    // The pending-order refresh rebuilds the same candidates, so the move is not cancelled.
+    expect(
+      reconcilePendingThreadOrder(
+        pending,
+        getThreadListV2OrderedSection({ threads, section: "pinned", now: NOW }),
+      ),
+    ).not.toBeNull();
+    const sheet = resolveThreadArrangementSections({ threads, now: NOW });
+    const sheetIds = [...sheet.pinned, ...sheet.active, ...sheet.snoozed, ...sheet.settled].map(
+      (thread) => thread.id,
     );
+    expect(sheetIds).not.toContain("owner");
+    expect(sheetIds).not.toContain("snoozed-owner");
+    expect(sheet.pinned.map((thread) => thread.id)).toEqual(ordered.map((thread) => thread.id));
+  });
+
+  it("shows both the owner line and the message excerpt when a search matches an owner's messages", () => {
+    expect(threadListV2BelowTitle({ owner: true, searchMatch: true })).toEqual({
+      ownerLine: true,
+      searchExcerpt: true,
+    });
+    expect(threadListV2BelowTitle({ owner: true, searchMatch: false })).toEqual({
+      ownerLine: true,
+      searchExcerpt: false,
+    });
+    expect(threadListV2BelowTitle({ owner: false, searchMatch: true })).toEqual({
+      ownerLine: false,
+      searchExcerpt: true,
+    });
   });
 
   it("labels the check-in from the same working read the shelf sorted by", () => {

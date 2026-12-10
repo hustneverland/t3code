@@ -93,6 +93,7 @@ import {
   layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
   threadListV2ShowsIdleOwnerStatus,
+  threadListV2BelowTitle,
   type ThreadListV2OwnerRow,
   type ThreadListV2Status,
 } from "./threadListV2";
@@ -1715,6 +1716,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       : primaryAction.swipeSnoozeHint;
 
   const owner = props.owner ?? null;
+  const belowTitle = threadListV2BelowTitle({
+    owner: owner !== null,
+    searchMatch: props.searchMatch !== undefined,
+  });
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: owner?.name ?? thread.title,
@@ -1823,22 +1828,27 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ) : undefined
       }
       belowTitle={
-        owner ? (
-          <ThreadListV2OwnerLine
-            owner={owner}
-            className={
-              selected
-                ? selectedThreadRowColors.mutedForegroundClassName
-                : rowAppearance.tertiaryForegroundClassName
-            }
-          />
-        ) : props.searchMatch ? (
-          <ThreadSearchMatchExcerpt
-            sidebar={sidebarPane}
-            match={props.searchMatch}
-            query={props.searchQuery ?? ""}
-            selected={selected}
-          />
+        belowTitle.ownerLine || belowTitle.searchExcerpt ? (
+          <>
+            {owner && belowTitle.ownerLine ? (
+              <ThreadListV2OwnerLine
+                owner={owner}
+                className={
+                  selected
+                    ? selectedThreadRowColors.mutedForegroundClassName
+                    : rowAppearance.tertiaryForegroundClassName
+                }
+              />
+            ) : null}
+            {props.searchMatch && belowTitle.searchExcerpt ? (
+              <ThreadSearchMatchExcerpt
+                sidebar={sidebarPane}
+                match={props.searchMatch}
+                query={props.searchQuery ?? ""}
+                selected={selected}
+              />
+            ) : null}
+          </>
         ) : null
       }
     />

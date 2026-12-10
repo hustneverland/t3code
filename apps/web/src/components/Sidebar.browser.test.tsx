@@ -614,6 +614,106 @@ describe("sidebar numbered jumps", () => {
   });
 });
 
+describe("owner shelf settle sweep", () => {
+  it("skips snoozed owners when sweeping Settle, and gives them Wake instead of Snooze and Settle", async () => {
+    using stack = new DisposableStack();
+    const web = project("web");
+    const ownerRow = (id: string, title: string, at: string, extra: object = {}) =>
+      makeThreadFixture({
+        environmentId: web.environmentId,
+        id: ThreadId.make(id),
+        projectId: web.id,
+        title,
+        runtime: null,
+        latestUserMessageAt: at,
+        ...extra,
+      });
+    const first = ownerRow("owner-a", "【负责人】甲", "2026-06-01T12:00:00.000Z");
+    const snoozed = ownerRow("owner-b", "【负责人】乙", "2026-06-01T11:00:00.000Z", {
+      snoozedAt: "2026-06-01T09:00:00.000Z",
+      snoozedUntil: "2099-01-01T09:00:00.000Z",
+      pinnedAt: "2026-06-01T09:00:00.000Z",
+    });
+    const last = ownerRow("owner-c", "【负责人】丙", "2026-06-01T10:00:00.000Z");
+    const command = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    vi.mocked(useProjects).mockReturnValue([web]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([first, snoozed, last]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          web.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    vi.mocked(useOrchestrationCommand).mockReturnValue(command);
+    stack.defer(() => {
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+    });
+    for (const thread of [first, snoozed, last]) {
+      stack.defer(() =>
+        ThreadUndo.invalidate(
+          "settle",
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        ),
+      );
+    }
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const rowOf = (thread: EnvironmentThreadShell) =>
+      screen.container.querySelector<HTMLElement>(
+        `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}"]`,
+      )!;
+    await expect.element(page.elementLocator(rowOf(last))).toBeInTheDocument();
+    const snoozedRow = page.elementLocator(rowOf(snoozed));
+    await expect
+      .element(snoozedRow.getByRole("button", { name: "Wake thread now" }))
+      .toBeInTheDocument();
+    expect(rowOf(snoozed).querySelector('button[aria-label="Settle thread"]')).toBeNull();
+    expect(rowOf(snoozed).querySelector('button[aria-label="Snooze thread"]')).toBeNull();
+
+    const settleButton = rowOf(first).querySelector<HTMLElement>(
+      'button[aria-label="Settle thread"]',
+    )!;
+    const start = settleButton.getBoundingClientRect();
+    const end = rowOf(last).getBoundingClientRect();
+    const pointer = (type: string, target: EventTarget, x: number, y: number) =>
+      target.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          isPrimary: true,
+          pointerId: 1,
+          button: 0,
+          buttons: type === "pointerup" ? 0 : 1,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+    const x = start.left + start.width / 2;
+    pointer("pointerdown", settleButton, x, start.top + start.height / 2);
+    for (const y of [
+      start.bottom + 20,
+      rowOf(snoozed).getBoundingClientRect().top + 10,
+      end.top + 10,
+    ]) {
+      pointer("pointermove", document, x, y);
+    }
+    pointer("pointerup", document, x, end.top + 10);
+
+    await vi.waitFor(() => expect(command).toHaveBeenCalledTimes(2));
+    const settledIds = command.mock.calls.map(([request]) => request.input.threadId);
+    expect(settledIds).toEqual(expect.arrayContaining([first.id, last.id]));
+    expect(settledIds).not.toContain(snoozed.id);
+  });
+});
+
 describe("sidebar numbered jumps over snoozed rows", () => {
   it("reaches a snoozed owner like any other listed row, as an open Snoozed shelf does", async () => {
     using stack = new DisposableStack();

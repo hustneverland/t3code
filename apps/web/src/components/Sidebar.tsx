@@ -2052,10 +2052,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const originSection = sectionByThreadKeyRef.current.get(originKey);
       const canApply = (key: string) => {
         const thread = threadByKeyRef.current.get(key);
+        // Owners share a shelf whether snoozed or not, so a sweep also checks the snooze:
+        // settling a snoozed owner would drop its check-in and pin.
+        const snoozed = snoozedThreadKeysRef.current.has(key);
         return (
           thread !== undefined &&
           sectionByThreadKeyRef.current.get(key) === originSection &&
-          serverConfigs.has(thread.environmentId)
+          serverConfigs.has(thread.environmentId) &&
+          (action === "settle" ? !snoozed : action === "unsnooze" ? snoozed : true)
         );
       };
       let targetKey: string | null = null;
@@ -3818,7 +3822,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : undefined)
                           }
                           variantAction={
-                            section === "snoozed"
+                            section === "snoozed" ||
+                            (section === "owner" && snoozedThreadKeys.has(threadKey))
                               ? "unsnooze"
                               : section === "settled"
                                 ? "unsettle"

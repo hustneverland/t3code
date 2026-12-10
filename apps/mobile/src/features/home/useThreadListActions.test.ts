@@ -79,8 +79,6 @@ vi.mock("../../state/presentation", () => ({
 vi.mock("../../state/server", () => ({
   environmentServerConfigsAtom: "server-configs",
 }));
-// Preferences pull in Expo; an unloaded result leaves the Working shelf off, as before.
-vi.mock("../../state/preferences", () => ({ mobilePreferencesAtom: "mobile-preferences" }));
 vi.mock("../../state/atom-registry", async () => {
   const registry = (await import("effect/reactivity")).AtomRegistry.make();
   const stub = {
@@ -365,6 +363,32 @@ describe("pinned thread operation permissions", () => {
 
     expect(await useThreadListActions().moveThread(moved, "up")).toBe(false);
     expect(state.requests).toHaveLength(1);
+  });
+});
+
+describe("pinned moves beside owners and Needs attention rows", () => {
+  it("sends the reorder when an owner and a pinned thread awaiting approval sit between", async () => {
+    const pinned = (id: string, key: string, extra: Partial<EnvironmentThreadShell> = {}) =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: id,
+        pinnedAt: "2026-09-02T00:00:00.000Z",
+        pinOrderKey: key,
+        ...extra,
+      });
+    const moved = pinned("b", "a4");
+    state.shells = [
+      pinned("a", "a0"),
+      pinned("owner", "a1", { title: "【负责人】评审团" }),
+      // With the Working shelf on, the list shows this one on Needs attention.
+      pinned("asking", "a2", { hasPendingApprovals: true }),
+      moved,
+    ];
+    state.connectedEnvironmentIds = [primaryEnvironmentId];
+
+    expect(await useThreadListActions().moveThread(moved, "up")).toBe(true);
+    expect(state.requests.map(({ action }) => action)).toContain("reorderPin");
+    expect(state.requests.some(({ input }) => input.threadId === "owner")).toBe(false);
   });
 });
 

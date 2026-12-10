@@ -461,37 +461,72 @@ function sortThreadsForListV2<
   return sortActiveThreadsByOrderKey(threads);
 }
 
-interface ThreadListV2ShelfReads {
-  readonly workingShelfEnabled?: boolean;
-  readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
-  readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
-}
-
-/** Whether the list shows a thread on Needs attention rather than its home section. */
-function isThreadListV2Attention(
+/** Sending a queued message un-settles a thread, so a settled owner with one lists as open. */
+function isThreadListV2Owner(
   thread: EnvironmentThreadShell,
-  now: string,
-  input: ThreadListV2ShelfReads,
+  queuedThreadKeys: ReadonlySet<string> | undefined,
 ): boolean {
-  return (
-    input.workingShelfEnabled === true &&
-    !(input.isWorking ?? isThreadWorking)(thread) &&
-    isThreadNeedsAttention(thread, { now, observedReturnAt: input.inboxReturnAt?.(thread) })
-  );
+  const queued = queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
+  return isOwnerThread({
+    title: thread.title,
+    archivedAt: thread.archivedAt,
+    settledOverride: queued ? null : thread.settledOverride,
+  });
 }
 
-/** The rows a section lists on screen, so moves step only over rows the user can see. */
-export function getThreadListV2OrderedSection(
-  input: ThreadListV2ShelfReads & {
-    readonly threads: readonly EnvironmentThreadShell[];
-    readonly section: "pinned" | "active";
-    readonly pendingOrder?: PendingThreadOrder | null;
-    readonly now: string;
-    readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
-    readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
-    readonly queuedThreadKeys?: ReadonlySet<string>;
-  },
-): EnvironmentThreadShell[] {
+/**
+ * The arrange sheet's sections: the list's pinned and active rows, then everything else parked.
+ * Owners sort themselves on their own shelf, so they have nothing to arrange here.
+ */
+export function resolveThreadArrangementSections(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly now: string;
+  readonly queuedThreadKeys?: ReadonlySet<string>;
+  readonly pendingOrder?: PendingThreadOrder | null;
+  readonly environmentIds?: ReadonlySet<EnvironmentId>;
+  /** Set when the Working shelf orders active threads by return. */
+  readonly inboxReturnAt?: ((thread: EnvironmentThreadShell) => number | undefined) | undefined;
+}) {
+  const { threads, now } = input;
+  const shared = {
+    threads,
+    now,
+    ...(input.queuedThreadKeys ? { queuedThreadKeys: input.queuedThreadKeys } : {}),
+    ...(input.pendingOrder !== undefined ? { pendingOrder: input.pendingOrder } : {}),
+    ...(input.environmentIds
+      ? {
+          settlementEnvironmentIds: input.environmentIds,
+          snoozeEnvironmentIds: input.environmentIds,
+        }
+      : {}),
+  };
+  const pinned = getThreadListV2OrderedSection({ ...shared, section: "pinned" });
+  const active = getThreadListV2OrderedSection({ ...shared, section: "active" });
+  const keyOf = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`;
+  const visible = new Set([...pinned, ...active].map(keyOf));
+  const parked = threads.filter(
+    (thread) =>
+      thread.archivedAt === null &&
+      !visible.has(keyOf(thread)) &&
+      !isThreadListV2Owner(thread, input.queuedThreadKeys),
+  );
+  return {
+    pinned,
+    active: input.inboxReturnAt ? sortInboxThreadsByReturn(active, input.inboxReturnAt) : active,
+    snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
+    settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
+  };
+}
+
+export function getThreadListV2OrderedSection(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly section: "pinned" | "active";
+  readonly pendingOrder?: PendingThreadOrder | null;
+  readonly now: string;
+  readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  readonly queuedThreadKeys?: ReadonlySet<string>;
+}): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const threads = input.threads.filter((thread) => {
     if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) return false;
@@ -508,8 +543,8 @@ export function getThreadListV2OrderedSection(
     ) {
       return false;
     }
-    // Owners and threads on Needs attention list elsewhere, so pinned and active moves step over them.
-    if (isOwnerThread(thread) || isThreadListV2Attention(thread, input.now, input)) return false;
+    // Owners list on their own shelf, so pinned and active moves step over them.
+    if (isThreadListV2Owner(thread, queuedThreadKeys)) return false;
     return (thread.pinnedAt != null) === (input.section === "pinned");
   });
   const ordered =
@@ -767,6 +802,14 @@ function ownerRowsAreEqual(
     previous.receiptLabel === next.receiptLabel &&
     previous.receiptOverdue === next.receiptOverdue
   );
+}
+
+/** What a card shows under its title; an owner found by its messages shows both lines. */
+export function threadListV2BelowTitle(input: {
+  readonly owner: boolean;
+  readonly searchMatch: boolean;
+}): { readonly ownerLine: boolean; readonly searchExcerpt: boolean } {
+  return { ownerLine: input.owner, searchExcerpt: input.searchMatch };
 }
 
 /** An owner row shows Idle when nothing else claims its status slot. */
@@ -1182,8 +1225,8 @@ export function buildThreadListV2Items(input: {
       queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
     const settledNow =
       supportsSettlement && thread.settledOverride === "settled" && !hasQueuedMessages;
-    // The thread's own settled and archived fields decide ownership; snoozed owners stay too.
-    if (isOwnerThread(thread)) {
+    // The thread's own fields decide ownership, with a queued message counting as reopened.
+    if (isThreadListV2Owner(thread, queuedThreadKeys)) {
       owners.push(thread);
       // Menus and swipes offer Wake while the check-in is ahead, in the list and in search.
       if (supportsSnooze && effectiveSnoozed(thread, { now })) snoozedOwners.add(thread);
@@ -1203,7 +1246,14 @@ export function buildThreadListV2Items(input: {
     const isWorkingFn = input.isWorking ?? isThreadWorking;
     if (settledNow) {
       settled.push(thread);
-    } else if (isThreadListV2Attention(thread, now, input)) {
+    } else if (
+      workingShelfEnabled &&
+      !isWorkingFn(thread) &&
+      isThreadNeedsAttention(thread, {
+        now,
+        observedReturnAt: input.inboxReturnAt?.(thread),
+      })
+    ) {
       attention.push(thread);
     } else if (thread.pinnedAt != null) {
       pinned.push(thread);

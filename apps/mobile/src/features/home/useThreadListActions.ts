@@ -6,7 +6,6 @@ import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { msg } from "gt-react-native";
 import { useRef } from "react";
@@ -18,7 +17,6 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/session";
@@ -41,7 +39,7 @@ import {
   createThreadMovePlanner,
   threadDropLifecycle,
 } from "../threads/threadOrder";
-import { getThreadListV2OrderedSection, threadListInboxReturns } from "../threads/threadListV2";
+import { getThreadListV2OrderedSection } from "../threads/threadListV2";
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
 import { useStableCallback } from "../../lib/useStableCallback";
@@ -741,7 +739,6 @@ export function useThreadListActions(): {
       );
       return false;
     }
-    const preferences = appAtomRegistry.get(mobilePreferencesAtom);
     const ordered = getThreadListV2OrderedSection({
       threads: shells,
       section,
@@ -749,11 +746,6 @@ export function useThreadListActions(): {
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
       settlementEnvironmentIds: new Set(configs.keys()),
       snoozeEnvironmentIds: new Set(configs.keys()),
-      // The same reads the list partitions with, so a move steps only over rows on screen.
-      workingShelfEnabled:
-        AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false,
-      isWorking: threadListInboxReturns.isWorking,
-      inboxReturnAt: threadListInboxReturns.returnedAt,
     });
     const assignments = createThreadMovePlanner({
       allThreads: shells,
