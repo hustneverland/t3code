@@ -583,7 +583,6 @@ export interface ThreadListV2Layout {
   readonly ownerVisibleCount: number;
   readonly ownerShelfHeaderIndex: number | null;
   readonly ownerAwaitingCount: number;
-  readonly ownerOverLimit: boolean;
   readonly workingCount: number;
   readonly workingVisibleCount: number;
   readonly workingShelfHeaderIndex: number | null;
@@ -644,7 +643,6 @@ export interface ThreadListV2OwnerShelfListItem {
   readonly key: "v2-owner-shelf";
   readonly count: number;
   readonly awaitingCount: number;
-  readonly overLimit: boolean;
   readonly expanded: boolean;
   readonly disabled: boolean;
 }
@@ -758,7 +756,6 @@ export function threadListV2ListItemsAreEqual(
         previous.type === "v2-owner-shelf" &&
         previous.count === item.count &&
         previous.awaitingCount === item.awaitingCount &&
-        previous.overLimit === item.overLimit &&
         previous.expanded === item.expanded &&
         previous.disabled === item.disabled
       );
@@ -891,7 +888,6 @@ export function buildThreadListV2ListItems(input: {
   readonly ownerShelfExpanded?: boolean;
   readonly ownerShelfHeaderIndex?: number | null;
   readonly ownerAwaitingCount?: number;
-  readonly ownerOverLimit?: boolean;
   readonly workingCount?: number;
   readonly workingVisibleCount?: number;
   readonly workingShelfExpanded?: boolean;
@@ -1009,7 +1005,6 @@ export function buildThreadListV2ListItems(input: {
       key: "v2-owner-shelf",
       count: ownerCount,
       awaitingCount: input.ownerAwaitingCount ?? 0,
-      overLimit: input.ownerOverLimit === true,
       expanded: input.ownerShelfExpanded !== false,
       disabled: shelfDisabled,
     });
@@ -1311,7 +1306,6 @@ export function buildThreadListV2Items(input: {
       ownerVisibleCount: 0,
       ownerShelfHeaderIndex: null,
       ownerAwaitingCount: 0,
-      ownerOverLimit: false,
       workingCount: 0,
       workingVisibleCount: 0,
       workingShelfHeaderIndex: null,
@@ -1489,7 +1483,6 @@ export function buildThreadListV2Items(input: {
     ownerVisibleCount: visibleOwners.length,
     ownerShelfHeaderIndex,
     ownerAwaitingCount: ownerSummary.awaiting,
-    ownerOverLimit: ownerSummary.overLimit,
     workingCount: orderedWorking.length,
     workingVisibleCount: visibleWorking.length,
     workingShelfHeaderIndex,

@@ -1236,7 +1236,6 @@ export {
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
 export {
-  OWNER_SHELF_SOFT_LIMIT,
   isOwnerThread,
   resolveOwnerReceipt,
   sortOwnerThreads,

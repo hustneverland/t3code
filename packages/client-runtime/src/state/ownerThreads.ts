@@ -31,9 +31,6 @@ export function isOwnerThread(
   return parseOwnerTitle(thread.title) !== null;
 }
 
-/** An owner over this many threads at once is spread too thin. */
-export const OWNER_SHELF_SOFT_LIMIT = 3;
-
 /**
  * A scheduled check-in counts as missed only after this grace, so the wake that starts the
  * check-in run has time to land before the row turns red.
@@ -153,7 +150,6 @@ export function sortOwnerThreads<T extends OwnerThreadInput>(
 export interface OwnerShelfSummary {
   readonly total: number;
   readonly awaiting: number;
-  readonly overLimit: boolean;
 }
 
 export function summarizeOwnerThreads<T extends OwnerThreadInput>(
@@ -164,6 +160,5 @@ export function summarizeOwnerThreads<T extends OwnerThreadInput>(
     total: threads.length,
     awaiting: threads.filter((thread) => resolveOwnerThreadState(thread, options) === "awaiting")
       .length,
-    overLimit: threads.length > OWNER_SHELF_SOFT_LIMIT,
   };
 }

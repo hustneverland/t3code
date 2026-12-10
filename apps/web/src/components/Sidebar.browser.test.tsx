@@ -360,7 +360,7 @@ it("lists owner threads on their own shelf below Needs attention, in Chinese", a
   const ownerHeader = screen.getByTestId("sidebar-owner-header");
   const workingHeader = screen.getByTestId("sidebar-working-header");
   const pinnedHeader = screen.getByTestId("sidebar-pinned-header");
-  await expect.element(ownerHeader).toHaveTextContent("负责人 · 1 个等你 · 超过 3 个5");
+  await expect.element(ownerHeader).toHaveTextContent("负责人 · 1 个等你5");
   await expect.element(attentionHeader).toHaveTextContent("待处理1");
 
   const follows = (first: Element, second: Element) =>

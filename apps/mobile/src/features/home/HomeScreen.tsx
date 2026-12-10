@@ -532,7 +532,6 @@ export function HomeScreen(props: HomeScreenProps) {
         <ThreadListV2OwnerShelfHeader
           count={item.count}
           awaitingCount={item.awaitingCount}
-          overLimit={item.overLimit}
           disabled={item.disabled}
           expanded={item.expanded}
           onToggle={toggleOwnerShelf}

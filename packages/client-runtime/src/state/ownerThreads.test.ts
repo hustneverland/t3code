@@ -294,7 +294,7 @@ describe("sortOwnerThreads", () => {
     ]);
   });
 
-  it("summarizes the shelf count, how many wait on the user, and the soft limit", () => {
+  it("summarizes the shelf count and how many wait on the user", () => {
     const threads = [
       owner("a", { hasPendingApprovals: true }),
       owner("b", { hasPendingUserInput: true }),
@@ -309,8 +309,11 @@ describe("sortOwnerThreads", () => {
     expect(summarizeOwnerThreads(threads, { now: NOW })).toEqual({
       total: 3,
       awaiting: 2,
-      overLimit: false,
     });
-    expect(summarizeOwnerThreads([...threads, owner("d")], { now: NOW }).overLimit).toBe(true);
+    // No cap on how many owners run at once (2026-12-10): a fourth owner just counts.
+    expect(summarizeOwnerThreads([...threads, owner("d")], { now: NOW })).toEqual({
+      total: 4,
+      awaiting: 2,
+    });
   });
 });

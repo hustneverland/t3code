@@ -79,7 +79,6 @@ import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import { threadCanArchive } from "../home/threadArchive";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { OWNER_SHELF_SOFT_LIMIT } from "@t3tools/client-runtime/state/owner-threads";
 import {
   threadListV2ShowMoreAccessibilityLabel,
   resolveThreadListV2SnoozeGateExpiryMs,
@@ -573,11 +572,10 @@ export const ThreadListV2AttentionShelfHeader = memo(function ThreadListV2Attent
   return <ThreadListV2ShelfHeader {...props} kind="attention" />;
 });
 
-/** Always shows its count, plus how many owners wait on the user and whether there are too many. */
+/** Always shows its count, plus how many owners wait on the user. */
 export const ThreadListV2OwnerShelfHeader = memo(function ThreadListV2OwnerShelfHeader(
   props: ThreadListV2ShelfHeaderProps & {
     readonly awaitingCount: number;
-    readonly overLimit: boolean;
   },
 ) {
   const gt = useGT();
@@ -590,24 +588,14 @@ export const ThreadListV2OwnerShelfHeader = memo(function ThreadListV2OwnerShelf
       pane={props.pane}
       tone="owner"
       notes={
-        <>
-          {props.awaitingCount > 0 ? (
-            <Text
-              className="flex-shrink text-xs font-t3-medium text-warning-foreground"
-              numberOfLines={1}
-            >
-              {gt`${{ count: props.awaitingCount }} waiting on you`}
-            </Text>
-          ) : null}
-          {props.overLimit ? (
-            <Text
-              className="flex-shrink text-xs font-t3-medium text-danger-foreground"
-              numberOfLines={1}
-            >
-              {gt`More than ${{ limit: String(OWNER_SHELF_SOFT_LIMIT) }}`}
-            </Text>
-          ) : null}
-        </>
+        props.awaitingCount > 0 ? (
+          <Text
+            className="flex-shrink text-xs font-t3-medium text-warning-foreground"
+            numberOfLines={1}
+          >
+            {gt`${{ count: props.awaitingCount }} waiting on you`}
+          </Text>
+        ) : null
       }
       disclosure={{
         expanded: props.expanded,

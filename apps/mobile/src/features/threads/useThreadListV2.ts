@@ -252,7 +252,6 @@ export function useThreadListV2(input: {
         ownerShelfExpanded: input.ownerShelfExpanded,
         ownerShelfHeaderIndex: layout.ownerShelfHeaderIndex,
         ownerAwaitingCount: layout.ownerAwaitingCount,
-        ownerOverLimit: layout.ownerOverLimit,
         workingCount: layout.workingCount,
         workingVisibleCount: layout.workingVisibleCount,
         workingShelfExpanded: input.workingShelfExpanded,

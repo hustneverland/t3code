@@ -222,7 +222,6 @@ import {
   sortInboxThreadsByReturn,
   sortOwnerThreads,
   sortPinnedThreadsForSidebar,
-  OWNER_SHELF_SOFT_LIMIT,
   isOwnerThread,
   resolveOwnerReceipt,
   sortThreadsForSidebar,
@@ -4056,27 +4055,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               })`Owners`}
                               count={ownerThreads.length}
                               notes={
-                                ownerSummary.awaiting > 0 || ownerSummary.overLimit ? (
-                                  <>
-                                    {ownerSummary.awaiting > 0 ? (
-                                      <span
-                                        data-testid="sidebar-owner-awaiting"
-                                        className="font-normal text-warning-foreground"
-                                      >
-                                        {" · "}
-                                        {gt`${{ count: ownerSummary.awaiting }} waiting on you`}
-                                      </span>
-                                    ) : null}
-                                    {ownerSummary.overLimit ? (
-                                      <span
-                                        data-testid="sidebar-owner-over-limit"
-                                        className="font-normal text-destructive-foreground"
-                                      >
-                                        {" · "}
-                                        {gt`More than ${{ limit: String(OWNER_SHELF_SOFT_LIMIT) }}`}
-                                      </span>
-                                    ) : null}
-                                  </>
+                                ownerSummary.awaiting > 0 ? (
+                                  <span
+                                    data-testid="sidebar-owner-awaiting"
+                                    className="font-normal text-warning-foreground"
+                                  >
+                                    {" · "}
+                                    {gt`${{ count: ownerSummary.awaiting }} waiting on you`}
+                                  </span>
                                 ) : null
                               }
                               toggle={{

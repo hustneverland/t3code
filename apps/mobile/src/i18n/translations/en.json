@@ -11470,7 +11470,6 @@
   "3b5b5a99c61ce092": "Woke",
   "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
   "6e273cbecdaed47a": [["count"], " waiting on you"],
-  "4b8605d425f2aa5a": ["More than ", ["limit"]],
   "2901319785f41e37": ["Discard ", ["title"]],
   "70989c70aca57392": "Unsent",
   "6ca37631ec036fbf": "Opens the draft in the new task composer. Swipe left to discard.",

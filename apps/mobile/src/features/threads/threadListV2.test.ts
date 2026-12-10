@@ -2345,7 +2345,6 @@ describe("Owner shelf", () => {
       ownerShelfExpanded: ownerExpanded,
       ownerShelfHeaderIndex: layout.ownerShelfHeaderIndex,
       ownerAwaitingCount: layout.ownerAwaitingCount,
-      ownerOverLimit: layout.ownerOverLimit,
       workingCount: layout.workingCount,
       workingVisibleCount: layout.workingVisibleCount,
       workingShelfExpanded: true,
@@ -2384,7 +2383,6 @@ describe("Owner shelf", () => {
     ]);
     expect(layout.ownerCount).toBe(6);
     expect(layout.ownerAwaitingCount).toBe(1);
-    expect(layout.ownerOverLimit).toBe(true);
     expect(layout.snoozedCount).toBe(0);
   });
 
@@ -2396,7 +2394,6 @@ describe("Owner shelf", () => {
       key: "v2-owner-shelf",
       count: 6,
       awaitingCount: 1,
-      overLimit: true,
       expanded: true,
       disabled: false,
     });

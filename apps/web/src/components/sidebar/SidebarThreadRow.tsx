@@ -2217,11 +2217,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                               className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
                             />
                           }
-                          label={
-                            <>
-                              <T>Wake thread now</T>
-                            </>
-                          }
+                          label={gt`Wake now`}
                         >
                           <AlarmClockOffIcon className="size-3.5" />
                         </SharedTooltipTrigger>
