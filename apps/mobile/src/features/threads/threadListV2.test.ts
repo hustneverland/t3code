@@ -2542,18 +2542,23 @@ describe("Owner shelf follow-ups", () => {
       ownerVisibleCount: layout.ownerVisibleCount,
       ownerShelfHeaderIndex: layout.ownerShelfHeaderIndex,
       snoozeLabelNow: "2026-06-02T12:00:00.000Z",
-      ownerClock: layoutNow,
     });
     const overdueRow = rows.find(
       (item) => item.type === "v2-thread" && item.item.thread.id === "owner-overdue",
     );
     expect(overdueRow?.type === "v2-thread" && overdueRow.owner?.receiptOverdue).toBe(true);
     // Inside the grace the passed wake is neither next nor missed.
+    const graceLayout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: "2026-06-02T10:01:00.000Z",
+      workingShelfEnabled: true,
+    });
     const inGrace = buildThreadListV2ListItems({
-      items: layout.items,
+      items: graceLayout.items,
       pendingTasks: [],
       snoozeLabelNow: "2026-06-02T10:01:00.000Z",
-      ownerClock: "2026-06-02T10:01:00.000Z",
     }).find((item) => item.type === "v2-thread" && item.item.thread.id === "owner-overdue");
     expect(inGrace?.type === "v2-thread" && inGrace.owner?.receiptLabel).toBeNull();
   });
@@ -2661,5 +2666,152 @@ describe("Owner shelf follow-ups", () => {
         woke: false,
       }),
     ).toBe(false);
+  });
+});
+
+describe("Owner shelf second review", () => {
+  const owner = (id: string, title: string, input: Partial<EnvironmentThreadShell> = {}) =>
+    makeThread({ id: ThreadId.make(id), title, createdAt: "2026-06-01T00:00:00.000Z", ...input });
+  const later = {
+    snoozedAt: "2026-06-01T09:00:00.000Z",
+    snoozedUntil: "2026-06-03T09:00:00.000Z",
+  };
+
+  it("keeps snoozed, pinned, and owner state on search results, so a swipe still wakes", () => {
+    const pinnedSnoozedOwner = owner("owner", "【负责人】评审团", { ...later, pinnedAt: NOW });
+    const pinnedAsking = owner("asking", "asking", { pinnedAt: NOW, hasPendingApprovals: true });
+    const input = {
+      threads: [pinnedSnoozedOwner, pinnedAsking],
+      environmentId: null,
+      now: NOW,
+      workingShelfEnabled: true,
+    };
+    const listed = buildThreadListV2Items({ ...input, searchQuery: "" });
+    const searched = buildThreadListV2Items({ ...input, searchQuery: "评审团" });
+    const listedOwner = listed.items.find((item) => item.thread.id === "owner")!;
+    const searchedOwner = searched.items.find((item) => item.thread.id === "owner")!;
+    for (const key of ["variant", "snoozed", "pinned", "owner"] as const) {
+      expect(searchedOwner[key], key).toBe(listedOwner[key]);
+    }
+    expect(searchedOwner.snoozed).toBe(true);
+    expect(searchedOwner.pinned).toBe(true);
+    expect(
+      resolveThreadListV2SwipeActions({
+        variant: searchedOwner.variant,
+        settlementSupported: true,
+        snoozeSupported: true,
+        snoozable: true,
+        snoozed: searchedOwner.snoozed,
+      }).primary,
+    ).toBe("unsnooze");
+    const searchedAsking = buildThreadListV2Items({ ...input, searchQuery: "asking" }).items.find(
+      (item) => item.thread.id === "asking",
+    )!;
+    const listedAsking = listed.items.find((item) => item.thread.id === "asking")!;
+    expect(searchedAsking.pinned).toBe(listedAsking.pinned);
+    expect(searchedAsking.pinned).toBe(true);
+  });
+
+  it("numbers a snoozed owner like any listed row, as an open Snoozed shelf does", () => {
+    const snoozedOwner = owner("owner", "【负责人】评审团", later);
+    const plain = owner("plain", "plain");
+    const snoozedPlain = owner("snoozed-plain", "snoozed-plain", later);
+    const layout = buildThreadListV2Items({
+      threads: [snoozedOwner, plain, snoozedPlain],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      snoozedShelfExpanded: true,
+    });
+    const items = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      ownerCount: layout.ownerCount,
+      ownerVisibleCount: layout.ownerVisibleCount,
+      ownerShelfHeaderIndex: layout.ownerShelfHeaderIndex,
+      snoozedCount: layout.snoozedCount,
+      snoozedShelfExpanded: true,
+      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+    });
+    expect(threadJumpTarget(items, "thread.jump.1")).toMatchObject({
+      item: { thread: { id: "owner" } },
+    });
+    expect(threadJumpTarget(items, "thread.jump.2")).toMatchObject({
+      item: { thread: { id: "plain" } },
+    });
+    expect(threadJumpTarget(items, "thread.jump.3")).toMatchObject({
+      item: { thread: { id: "snoozed-plain" } },
+    });
+  });
+
+  it("moves pinned rows among the visible pinned section, stepping over rows in Needs attention", () => {
+    const pinned = (id: string, key: string, extra: Partial<EnvironmentThreadShell> = {}) =>
+      owner(id, id, { pinnedAt: NOW, pinOrderKey: key, ...extra });
+    const a = pinned("a", "a0");
+    const asking = pinned("asking", "a1", { hasPendingApprovals: true });
+    const b = pinned("b", "a2");
+    const threads = [a, asking, b];
+    const layout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+    });
+    const visiblePinned = layout.items
+      .slice(layout.pinnedHeaderIndex ?? 0, layout.activeHeaderIndex ?? layout.items.length)
+      .map((item) => item.thread.id);
+    expect(visiblePinned).toEqual(["a", "b"]);
+    const ordered = getThreadListV2OrderedSection({
+      threads,
+      section: "pinned",
+      now: NOW,
+      workingShelfEnabled: true,
+    });
+    expect(ordered.map((thread) => thread.id)).toEqual(visiblePinned);
+    const assignments = createThreadMovePlanner({
+      ordered,
+      allThreads: threads,
+      section: "pinned",
+      reorderableEnvironmentIds: new Set([environmentId]),
+    })(`${environmentId}:b`, "up");
+    expect(assignments).not.toBeNull();
+    const keyOf = (id: string, stored: string) =>
+      assignments!.find((assignment) => assignment.id === `${environmentId}:${id}`)?.orderKey ??
+      stored;
+    expect(keyOf("b", "a2") < keyOf("a", "a0")).toBe(true);
+    expect(assignments!.some((assignment) => assignment.id === `${environmentId}:asking`)).toBe(
+      false,
+    );
+  });
+
+  it("labels the check-in from the same working read the shelf sorted by", () => {
+    // The run just ended; the inbox tracker still holds it working for a moment.
+    const justStopped = owner("owner", "【负责人】迁移", {
+      snoozedAt: "2026-06-01T08:00:00.000Z",
+      snoozedUntil: "2026-06-01T10:00:00.000Z",
+      latestRun: {
+        runId: RunId.make("run-ended"),
+        status: "completed",
+        requestedAt: "2026-06-01T07:00:00.000Z",
+        startedAt: "2026-06-01T07:00:00.000Z",
+        completedAt: "2026-06-01T07:30:00.000Z",
+        assistantMessageId: null,
+      },
+    });
+    const layout = buildThreadListV2Items({
+      threads: [justStopped],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      isWorking: () => true,
+    });
+    const row = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      snoozeLabelNow: NOW,
+    }).find((item) => item.type === "v2-thread");
+    expect(row?.type === "v2-thread" && row.owner?.receiptOverdue).toBe(false);
   });
 });

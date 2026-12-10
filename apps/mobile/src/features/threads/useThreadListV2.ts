@@ -122,6 +122,9 @@ export function useThreadListV2(input: {
           settlementEnvironmentIds: input.settlementEnvironmentIds,
           snoozeEnvironmentIds: input.snoozeEnvironmentIds,
           queuedThreadKeys: input.queuedThreadKeys,
+          workingShelfEnabled,
+          isWorking: inbox.isWorking,
+          inboxReturnAt: inbox.returnedAt,
         }),
       });
     return new Map([
@@ -138,6 +141,8 @@ export function useThreadListV2(input: {
     input.snoozeEnvironmentIds,
     input.queuedThreadKeys,
     workingShelfEnabled,
+    inbox.isWorking,
+    inbox.returnedAt,
   ]);
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const scopes = useMemo(
@@ -253,7 +258,6 @@ export function useThreadListV2(input: {
         ownerShelfHeaderIndex: layout.ownerShelfHeaderIndex,
         ownerAwaitingCount: layout.ownerAwaitingCount,
         ownerOverLimit: layout.ownerOverLimit,
-        ownerClock: layoutTime,
         workingCount: layout.workingCount,
         workingVisibleCount: layout.workingVisibleCount,
         workingShelfExpanded: input.workingShelfExpanded,
@@ -278,7 +282,6 @@ export function useThreadListV2(input: {
       pendingTasks,
       input.attentionShelfExpanded,
       input.ownerShelfExpanded,
-      layoutTime,
       input.workingShelfExpanded,
       input.snoozedShelfExpanded,
       input.settledShelfExpanded,

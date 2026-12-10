@@ -38,6 +38,7 @@ import {
   resolveOwnerReceipt,
   sortOwnerThreads,
   summarizeOwnerThreads,
+  type OwnerReceipt,
 } from "@t3tools/client-runtime/state/owner-threads";
 import {
   sortActiveThreadsByOrderKey,
@@ -460,15 +461,37 @@ function sortThreadsForListV2<
   return sortActiveThreadsByOrderKey(threads);
 }
 
-export function getThreadListV2OrderedSection(input: {
-  readonly threads: readonly EnvironmentThreadShell[];
-  readonly section: "pinned" | "active";
-  readonly pendingOrder?: PendingThreadOrder | null;
-  readonly now: string;
-  readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
-  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
-  readonly queuedThreadKeys?: ReadonlySet<string>;
-}): EnvironmentThreadShell[] {
+interface ThreadListV2ShelfReads {
+  readonly workingShelfEnabled?: boolean;
+  readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
+  readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
+}
+
+/** Whether the list shows a thread on Needs attention rather than its home section. */
+function isThreadListV2Attention(
+  thread: EnvironmentThreadShell,
+  now: string,
+  input: ThreadListV2ShelfReads,
+): boolean {
+  return (
+    input.workingShelfEnabled === true &&
+    !(input.isWorking ?? isThreadWorking)(thread) &&
+    isThreadNeedsAttention(thread, { now, observedReturnAt: input.inboxReturnAt?.(thread) })
+  );
+}
+
+/** The rows a section lists on screen, so moves step only over rows the user can see. */
+export function getThreadListV2OrderedSection(
+  input: ThreadListV2ShelfReads & {
+    readonly threads: readonly EnvironmentThreadShell[];
+    readonly section: "pinned" | "active";
+    readonly pendingOrder?: PendingThreadOrder | null;
+    readonly now: string;
+    readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
+    readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
+    readonly queuedThreadKeys?: ReadonlySet<string>;
+  },
+): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const threads = input.threads.filter((thread) => {
     if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) return false;
@@ -485,8 +508,8 @@ export function getThreadListV2OrderedSection(input: {
     ) {
       return false;
     }
-    // Owners list on their own shelf, so pinned and active moves step over them.
-    if (isOwnerThread(thread)) return false;
+    // Owners and threads on Needs attention list elsewhere, so pinned and active moves step over them.
+    if (isOwnerThread(thread) || isThreadListV2Attention(thread, input.now, input)) return false;
     return (thread.pinnedAt != null) === (input.section === "pinned");
   });
   const ordered =
@@ -509,6 +532,8 @@ export interface ThreadListV2Item {
   readonly isLast: boolean;
   /** On the owner shelf: the row drops the `【负责人…】` prefix and shows check-ins. */
   readonly owner?: boolean;
+  /** The check-in the owner shelf sorted by, so the row's label matches its place. */
+  readonly ownerReceipt?: OwnerReceipt | null;
 }
 
 export interface ThreadListV2Layout {
@@ -667,6 +692,8 @@ export function threadListV2ListItemsAreEqual(
         previous.item.pinned === item.item.pinned &&
         previous.item.wokeAt === item.item.wokeAt &&
         previous.item.owner === item.item.owner &&
+        previous.item.ownerReceipt?.at === item.item.ownerReceipt?.at &&
+        previous.item.ownerReceipt?.overdue === item.item.ownerReceipt?.overdue &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
         previous.timeLabel === item.timeLabel &&
         ownerRowsAreEqual(previous.owner, item.owner) &&
@@ -753,19 +780,18 @@ export function threadListV2ShowsIdleOwnerStatus(input: {
 }
 
 /**
- * `clock` is the time the list sorted owners by, so a missed check-in reads red exactly when
- * it moves up; `now` dates the relative labels.
+ * `receipt` is the check-in the layout sorted the shelf by, on its clock and working read, so a
+ * missed check-in reads red exactly when it moves up; `now` dates the relative labels.
  */
 export function resolveThreadListV2OwnerRow(
   thread: EnvironmentThreadShell,
   now: string,
   resolve: MessageResolver,
-  clock: string = now,
+  receipt: OwnerReceipt | null,
 ): ThreadListV2OwnerRow | null {
   const title = parseOwnerTitle(thread.title);
   if (title === null) return null;
   const nowMs = Date.parse(now);
-  const receipt = resolveOwnerReceipt(thread, { now: clock });
   return {
     name:
       title.name.length > 0
@@ -823,8 +849,6 @@ export function buildThreadListV2ListItems(input: {
   readonly ownerShelfHeaderIndex?: number | null;
   readonly ownerAwaitingCount?: number;
   readonly ownerOverLimit?: boolean;
-  /** The time the layout sorted owners by; check-ins resolve on it. Defaults to `snoozeLabelNow`. */
-  readonly ownerClock?: string;
   readonly workingCount?: number;
   readonly workingVisibleCount?: number;
   readonly workingShelfExpanded?: boolean;
@@ -875,7 +899,7 @@ export function buildThreadListV2ListItems(input: {
               item.thread,
               input.snoozeLabelNow ?? new Date().toISOString(),
               resolve,
-              input.ownerClock,
+              item.ownerReceipt ?? null,
             )
           : null,
       snoozePresetMinute,
@@ -1113,6 +1137,7 @@ export function buildThreadListV2Items(input: {
   const workingShelfEnabled = input.workingShelfEnabled === true;
   const attention: EnvironmentThreadShell[] = [];
   const owners: EnvironmentThreadShell[] = [];
+  const snoozedOwners = new Set<EnvironmentThreadShell>();
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
   const working: EnvironmentThreadShell[] = [];
@@ -1160,6 +1185,8 @@ export function buildThreadListV2Items(input: {
     // The thread's own settled and archived fields decide ownership; snoozed owners stay too.
     if (isOwnerThread(thread)) {
       owners.push(thread);
+      // Menus and swipes offer Wake while the check-in is ahead, in the list and in search.
+      if (supportsSnooze && effectiveSnoozed(thread, { now })) snoozedOwners.add(thread);
       continue;
     }
     if (supportsSnooze && effectiveSnoozed(thread, { now })) {
@@ -1176,14 +1203,7 @@ export function buildThreadListV2Items(input: {
     const isWorkingFn = input.isWorking ?? isThreadWorking;
     if (settledNow) {
       settled.push(thread);
-    } else if (
-      workingShelfEnabled &&
-      !isWorkingFn(thread) &&
-      isThreadNeedsAttention(thread, {
-        now,
-        observedReturnAt: input.inboxReturnAt?.(thread),
-      })
-    ) {
+    } else if (isThreadListV2Attention(thread, now, input)) {
       attention.push(thread);
     } else if (thread.pinnedAt != null) {
       pinned.push(thread);
@@ -1194,13 +1214,22 @@ export function buildThreadListV2Items(input: {
     }
   }
 
+  const ownerOptions = { now, isWorking: input.isWorking };
+  // The shelf sorts by these check-ins, and rows show the same ones.
+  const ownerReceipts = new Map(
+    owners.map((thread) => [thread, resolveOwnerReceipt(thread, ownerOptions)] as const),
+  );
+  const ownerItemFields = (thread: EnvironmentThreadShell) =>
+    ownerReceipts.has(thread)
+      ? { owner: true as const, ownerReceipt: ownerReceipts.get(thread) ?? null }
+      : {};
+
   if (rankedMatches !== null) {
     // Searching lists every match by rank across shelves, as the palette and
     // the web sidebar do, then threads listed for their messages in the
     // server's order. Each row keeps its shelf's look.
     const slim = new Set([...snoozed, ...settled]);
-    const snoozedThreads = new Set(snoozed);
-    const pinnedThreads = new Set(pinned);
+    const snoozedThreads = new Set([...snoozed, ...snoozedOwners]);
     const threadByKey = new Map(
       listedThreads.map((thread) => [
         threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
@@ -1217,9 +1246,11 @@ export function buildThreadListV2Items(input: {
         thread,
         variant: slim.has(thread) ? "slim" : "card",
         snoozed: snoozedThreads.has(thread),
-        pinned: pinnedThreads.has(thread),
+        // Cards show their pin wherever they list; the slim shelves never hold pinned rows.
+        pinned: !slim.has(thread) && thread.pinnedAt != null,
         wokeAt: slim.has(thread) ? null : resolveThreadListV2WokeAt(thread, { now }),
         isLast: index === results.length - 1,
+        ...ownerItemFields(thread),
       })),
       hiddenSettledCount: 0,
       listedSettledThreads: [],
@@ -1249,7 +1280,6 @@ export function buildThreadListV2Items(input: {
     now,
     observedReturnAt: input.inboxReturnAt,
   });
-  const ownerOptions = { now, isWorking: input.isWorking };
   const orderedOwners = sortOwnerThreads(owners, ownerOptions);
   const ownerSummary = summarizeOwnerThreads(owners, ownerOptions);
   const orderedActive = workingShelfEnabled
@@ -1327,14 +1357,11 @@ export function buildThreadListV2Items(input: {
     items.push({
       thread,
       variant: "card",
-      // Menus and swipes offer Wake while the check-in is ahead.
-      snoozed:
-        (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
-        effectiveSnoozed(thread, { now }),
+      snoozed: snoozedOwners.has(thread),
       pinned: thread.pinnedAt != null,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
-      owner: true,
+      ...ownerItemFields(thread),
     });
   }
   const workingShelfHeaderIndex = orderedWorking.length > 0 ? items.length : null;

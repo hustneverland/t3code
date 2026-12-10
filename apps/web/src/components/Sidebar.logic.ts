@@ -49,6 +49,7 @@ import { isLatestRunSettled } from "../session-logic";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { observeIntersection } from "../lib/observeIntersection";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
+import { ownerReceiptDueAt, parseOwnerTitle } from "@t3tools/client-runtime/state/owner-threads";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
 import { isElectron } from "../env";
@@ -139,21 +140,40 @@ export function setFileDragActive(setActive: (active: boolean) => void, active: 
   fileDragClears.add(setActive);
 }
 
+/** A snooze wake, and for an owner the moment its unanswered check-in turns overdue. */
+function sidebarWakeTimes(thread: {
+  readonly snoozedUntil?: string | null | undefined;
+  readonly title?: string | undefined;
+}): number[] {
+  if (thread.snoozedUntil == null) return [];
+  const wakeAt = Date.parse(thread.snoozedUntil);
+  const dueAt =
+    thread.title !== undefined && parseOwnerTitle(thread.title) !== null
+      ? ownerReceiptDueAt({ snoozedUntil: thread.snoozedUntil })
+      : null;
+  return dueAt === null ? [wakeAt] : [wakeAt, Date.parse(dueAt)];
+}
+
 /**
  * A clock that advances exactly when a snooze wake time passes, so a woken
- * thread leaves the shelf on time without a per-second clock.
+ * thread leaves the shelf on time without a per-second clock. It also ticks when an
+ * owner's check-in turns overdue, so the Owners shelf reorders on time.
  */
 export function useSnoozeWakeClock(
-  threads: ReadonlyArray<{ readonly snoozedUntil?: string | null | undefined }>,
+  threads: ReadonlyArray<{
+    readonly snoozedUntil?: string | null | undefined;
+    readonly title?: string | undefined;
+  }>,
 ): number {
   const [clockMs, setClockMs] = React.useState(() => Date.now());
   const wakeTimes: number[] = [];
   let nextWakeAt: number | null = null;
   for (const thread of threads) {
-    const wakeAt = thread.snoozedUntil == null ? Number.NaN : Date.parse(thread.snoozedUntil);
-    if (!(wakeAt > clockMs)) continue;
-    wakeTimes.push(wakeAt);
-    if (nextWakeAt === null || wakeAt < nextWakeAt) nextWakeAt = wakeAt;
+    for (const wakeAt of sidebarWakeTimes(thread)) {
+      if (!(wakeAt > clockMs)) continue;
+      wakeTimes.push(wakeAt);
+      if (nextWakeAt === null || wakeAt < nextWakeAt) nextWakeAt = wakeAt;
+    }
   }
   const woke = useDeadlinePassed(nextWakeAt);
   // Advancing to the latest wake that has passed skips every wake that elapsed

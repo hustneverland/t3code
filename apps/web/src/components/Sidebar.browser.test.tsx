@@ -614,6 +614,81 @@ describe("sidebar numbered jumps", () => {
   });
 });
 
+describe("sidebar numbered jumps over snoozed rows", () => {
+  it("reaches a snoozed owner like any other listed row, as an open Snoozed shelf does", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    localStorage.setItem("t3code:sidebar:snoozed-expanded", "true");
+    stack.defer(() => localStorage.removeItem("t3code:sidebar:snoozed-expanded"));
+    const web = project("web");
+    const wakeLater = {
+      snoozedAt: "2026-06-01T09:00:00.000Z",
+      snoozedUntil: "2099-01-01T09:00:00.000Z",
+    };
+    const owner = makeThreadFixture({
+      environmentId: web.environmentId,
+      id: ThreadId.make("owner-snoozed"),
+      projectId: web.id,
+      title: "【负责人】评审团",
+      runtime: null,
+      ...wakeLater,
+    });
+    const plain = { ...threadShell(web.id, 0), environmentId: web.environmentId, runtime: null };
+    const snoozedPlain = {
+      ...threadShell(web.id, 1),
+      environmentId: web.environmentId,
+      runtime: null,
+      ...wakeLater,
+    };
+    vi.mocked(useProjects).mockReturnValue([web]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([plain, owner, snoozedPlain]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          web.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    stack.defer(() => {
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+    });
+    // The open thread sits on the open Snoozed shelf.
+    const threadRef = scopeThreadRef(snoozedPlain.environmentId, snoozedPlain.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByTestId("sidebar-snoozed-header")).toBeInTheDocument();
+    await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
+    const path = (thread: { readonly id: string }) => `/${web.environmentId}/${thread.id}`;
+    // Owners, then Recent, then the open Snoozed shelf: snoozed rows stay in the keyboard order.
+    await userEvent.keyboard("{Control>}{Shift>}{BracketLeft}{/Shift}{/Control}");
+    await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe(path(plain)));
+    await userEvent.keyboard("{Control>}1{/Control}");
+    await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe(path(owner)));
+    await userEvent.keyboard("{Control>}2{/Control}");
+    await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe(path(plain)));
+  });
+});
+
 function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShell {
   return makeThreadFixture({
     environmentId: EnvironmentId.make("local"),

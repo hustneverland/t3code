@@ -108,12 +108,21 @@ const OWNER_STATE_RANK: Record<OwnerThreadState, number> = {
   idle: 3,
 };
 
-/** Waiting on the user means a decision only the user can give: an approval or an answer. */
+/**
+ * Waiting on the user means a decision only the user can give: an approval or an answer, the
+ * owner's own or one its delegated subagents rolled up to it. An unread result asks nothing.
+ */
 export function resolveOwnerThreadState<T extends OwnerThreadInput>(
   thread: T,
   options: OwnerThreadOptions<T>,
 ): OwnerThreadState {
-  if (thread.hasPendingApprovals || thread.hasPendingUserInput) return "awaiting";
+  if (
+    thread.hasPendingApprovals ||
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest != null
+  ) {
+    return "awaiting";
+  }
   if (resolveOwnerReceipt(thread, options)?.overdue === true) return "overdue";
   if ((options.isWorking ?? isThreadWorking)(thread)) return "working";
   return "idle";

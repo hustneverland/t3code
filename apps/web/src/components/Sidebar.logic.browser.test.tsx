@@ -6,6 +6,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import { registerModelPickerContent } from "../modelPickerVisibility";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { OWNER_RECEIPT_GRACE_MS } from "@t3tools/client-runtime/state/owner-threads";
 import {
   THREAD_JUMP_HINT_SHOW_DELAY_MS,
   useSnoozeWakeClock,
@@ -14,7 +15,9 @@ import {
 
 const MOUNTED_AT_MS = Date.parse("2026-10-24T08:00:00.000Z");
 
-function WakeClock(props: { readonly threads: ReadonlyArray<{ readonly snoozedUntil: string }> }) {
+function WakeClock(props: {
+  readonly threads: ReadonlyArray<{ readonly snoozedUntil: string; readonly title?: string }>;
+}) {
   return <output>{useSnoozeWakeClock(props.threads)}</output>;
 }
 
@@ -38,6 +41,22 @@ describe("useSnoozeWakeClock", () => {
     // The clock lands on the last elapsed wake, so every woken thread has left the shelf.
     const lastWakeMs = MOUNTED_AT_MS + 1 + 39 * 60_000;
     await expect.element(screen.getByRole("status")).toHaveTextContent(String(lastWakeMs));
+  });
+});
+
+describe("useSnoozeWakeClock for owners", () => {
+  it("advances when an owner's passed check-in turns overdue", async () => {
+    using now = vi.spyOn(Date, "now").mockReturnValue(MOUNTED_AT_MS);
+    // The wake already passed; the check-in turns overdue one grace later, 1 ms after mount.
+    const dueAtMs = MOUNTED_AT_MS + 1;
+    const owner = {
+      title: "【负责人】发版",
+      snoozedUntil: new Date(dueAtMs - OWNER_RECEIPT_GRACE_MS).toISOString(),
+    };
+    await using screen = await render(<WakeClock threads={[owner]} />, { router: false });
+    await expect.element(screen.getByRole("status")).toHaveTextContent(String(MOUNTED_AT_MS));
+    now.mockReturnValue(MOUNTED_AT_MS + 60_000);
+    await expect.element(screen.getByRole("status")).toHaveTextContent(String(dueAtMs));
   });
 });
 

@@ -199,6 +199,20 @@ describe("resolveOwnerReceipt", () => {
 });
 
 describe("resolveOwnerThreadState", () => {
+  it("counts a delegated subagent's approval or question as waiting on the user", () => {
+    expect(
+      resolveOwnerThreadState(owner("a", { pendingSubagentRequest: "approval" }), { now: NOW }),
+    ).toBe("awaiting");
+    expect(
+      resolveOwnerThreadState(owner("b", { pendingSubagentRequest: "user_input" }), { now: NOW }),
+    ).toBe("awaiting");
+    expect(
+      summarizeOwnerThreads([owner("a", { pendingSubagentRequest: "approval" }), owner("c")], {
+        now: NOW,
+      }).awaiting,
+    ).toBe(1);
+  });
+
   it("counts only approvals and questions as waiting on the user", () => {
     expect(resolveOwnerThreadState(owner("a", { hasPendingApprovals: true }), { now: NOW })).toBe(
       "awaiting",
