@@ -661,6 +661,10 @@ describe("owner shelf settle sweep", () => {
         ),
       );
     }
+    // A snoozed owner with an unsent draft still offers Discard draft beside Wake.
+    const initialDrafts = useComposerDraftStore.getState();
+    stack.defer(() => useComposerDraftStore.setState(initialDrafts, true));
+    initialDrafts.setPrompt(scopeThreadRef(snoozed.environmentId, snoozed.id), "未发送草稿");
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -677,6 +681,7 @@ describe("owner shelf settle sweep", () => {
       .toBeInTheDocument();
     expect(rowOf(snoozed).querySelector('button[aria-label="Settle thread"]')).toBeNull();
     expect(rowOf(snoozed).querySelector('button[aria-label="Snooze thread"]')).toBeNull();
+    expect(rowOf(snoozed).querySelector('button[aria-label="Discard draft"]')).not.toBeNull();
 
     const settleButton = rowOf(first).querySelector<HTMLElement>(
       'button[aria-label="Settle thread"]',

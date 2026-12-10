@@ -2183,27 +2183,49 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 </span>
                 {variantAction === "unsnooze" ? (
                   // A snoozed card (an owner whose check-in is ahead) offers Wake, as snoozed rows do.
-                  !props.snoozeSupported ? null : (
+                  // An unsent draft keeps its own Discard control either way.
+                  !props.snoozeSupported && !hasUnsentDraft ? null : (
                     <span className="pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100">
-                      <SharedTooltipTrigger
-                        side="right"
-                        render={
-                          <button
-                            type="button"
-                            aria-label={gt`Wake thread now`}
-                            onClick={handleUnsnoozeClick}
-                            onPointerDown={handleActionPointerDown}
-                            className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                          />
-                        }
-                        label={
-                          <>
-                            <T>Wake thread now</T>
-                          </>
-                        }
-                      >
-                        <AlarmClockOffIcon className="size-3.5" />
-                      </SharedTooltipTrigger>
+                      {hasUnsentDraft ? (
+                        <SharedTooltipTrigger
+                          render={
+                            <button
+                              type="button"
+                              aria-label={gt`Discard draft`}
+                              onClick={handleDiscardDraftClick}
+                              className="inline-flex cursor-pointer items-center rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                            />
+                          }
+                          label={
+                            <>
+                              <T>Discard draft</T>
+                            </>
+                          }
+                        >
+                          <XIcon className="size-3.5" />
+                        </SharedTooltipTrigger>
+                      ) : null}
+                      {props.snoozeSupported ? (
+                        <SharedTooltipTrigger
+                          side="right"
+                          render={
+                            <button
+                              type="button"
+                              aria-label={gt`Wake thread now`}
+                              onClick={handleUnsnoozeClick}
+                              onPointerDown={handleActionPointerDown}
+                              className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                            />
+                          }
+                          label={
+                            <>
+                              <T>Wake thread now</T>
+                            </>
+                          }
+                        >
+                          <AlarmClockOffIcon className="size-3.5" />
+                        </SharedTooltipTrigger>
+                      ) : null}
                     </span>
                   )
                 ) : props.settlementSupported || showSnoozeButton || hasUnsentDraft ? (
