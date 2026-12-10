@@ -16,6 +16,7 @@ type Layout = Parameters<SortingStrategy>[0];
 const isShelfHeader = (item: SidebarListItem | undefined) =>
   item?.kind === "marker" &&
   (item.marker === "attention-header" ||
+    item.marker === "owner-header" ||
     item.marker === "working-header" ||
     item.marker === "snoozed-header" ||
     item.marker === "settled-header");
@@ -119,6 +120,7 @@ export function createSidebarSortingStrategy(input: {
     if (!target) return [];
     const groups: Record<SidebarSection, ThreadItem[]> = {
       attention: [],
+      owner: [],
       pinned: [],
       active: [],
       working: [],
@@ -138,6 +140,7 @@ export function createSidebarSortingStrategy(input: {
       }
       if (
         item.section === "attention" ||
+        item.section === "owner" ||
         item.section === "pinned" ||
         item.section === "active" ||
         item.section === "working"
@@ -188,6 +191,10 @@ export function createSidebarSortingStrategy(input: {
       (item) => item.kind === "marker" && item.marker === "attention-header",
     );
     const attentionShelf = attentionHeader ? [attentionHeader, ...groups.attention] : [];
+    const ownerHeader = items.find(
+      (item) => item.kind === "marker" && item.marker === "owner-header",
+    );
+    const ownerShelf = ownerHeader ? [ownerHeader, ...groups.owner] : [];
     const workingHeader = items.find(
       (item) => item.kind === "marker" && item.marker === "working-header",
     );
@@ -195,7 +202,7 @@ export function createSidebarSortingStrategy(input: {
     const workingIndex = workingHeader ? items.indexOf(workingHeader) : -1;
     const workingFirst =
       workingIndex !== -1 && (pinnedHeaderIndex === -1 || workingIndex < pinnedHeaderIndex);
-    projected.push(...attentionShelf);
+    projected.push(...attentionShelf, ...ownerShelf);
     if (workingFirst) projected.push(...workingShelf);
     marker("pinned-header");
     projected.push(...groups.pinned);
@@ -218,6 +225,7 @@ export function createSidebarSortingStrategy(input: {
       const fallback =
         item.kind === "thread" &&
         (item.section === "attention" ||
+          item.section === "owner" ||
           item.section === "pinned" ||
           item.section === "active" ||
           item.section === "working")
@@ -234,7 +242,10 @@ export function createSidebarSortingStrategy(input: {
             : (rect?.height ?? fallback);
     });
     const isBottomShelf = (item: SidebarListItem) =>
-      isShelfHeader(item) && item !== attentionHeader && (!workingFirst || item !== workingHeader);
+      isShelfHeader(item) &&
+      item !== attentionHeader &&
+      item !== ownerHeader &&
+      (!workingFirst || item !== workingHeader);
     const firstShelf = items.findIndex(isBottomShelf);
     const shelfRect = rects[firstShelf];
     const beforeShelf = rects[firstShelf - 1];

@@ -11610,6 +11610,19 @@
   ],
   "8be1390fa6f493b4": "Contrae los hilos que requieren atención.",
   "5c773649353d68a8": "Expande los hilos que requieren atención.",
+  "0c0822d28380a54f": "Responsables",
+  "dfd3dfd470e4072b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo de responsable"],
+        "other": [["count"], " hilos de responsable"]
+      }
+    ]
+  ],
+  "50ba14da10f5c47c": "Contrae los hilos de responsables.",
+  "e03d99b60b75797f": "Expande los hilos de responsables.",
   "d5b0e09ba936e07b": "En curso",
   "d6b473a058bd2034": [
     [
@@ -11651,6 +11664,8 @@
   "4eee0e126aaba815": "Descartar notificación de reactivación",
   "3b5b5a99c61ce092": "Reactivado",
   "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
+  "6e273cbecdaed47a": [["count"], " esperan tu respuesta"],
+  "4b8605d425f2aa5a": ["Más de ", ["limit"]],
   "2901319785f41e37": ["Descartar ", ["title"]],
   "70989c70aca57392": "Sin enviar",
   "6ca37631ec036fbf": "Abre el borrador en el cuadro de mensaje de la tarea nueva. Desliza a la izquierda para descartarlo.",
@@ -11777,6 +11792,8 @@
   ],
   "c28d4acb59f3bc45": "mensajes en cola para enviar",
   "c222cb94d9e147e5": "regenerando título",
+  "93d802ce790d4044": "Informe atrasado",
+  "8a7201b1460eee57": ["Próximo informe ", ["time"]],
   "9d8419ae066f8832": "Reordenar",
   "912fa18b4e5bb780": "Quitar de resueltos",
   "1fd83569bffef27c": "Cancelar posposición",

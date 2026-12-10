@@ -5,6 +5,7 @@ import { cn } from "../../lib/utils";
 const tones = {
   muted: { label: "text-sidebar-muted-foreground", line: "bg-sidebar-border/50" },
   attention: { label: "text-amber-600 dark:text-amber-400", line: "bg-amber-500/25" },
+  owner: { label: "text-info-foreground", line: "bg-info/25" },
   working: { label: "text-primary", line: "bg-primary/20" },
   snoozed: { label: "text-sidebar-foreground/80", line: "bg-primary/20" },
   emphasized: { label: "text-sidebar-foreground/80", line: "bg-sidebar-foreground/25" },

@@ -32,6 +32,12 @@ import {
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
+  parseOwnerTitle,
+  resolveOwnerReceipt,
+  sortOwnerThreads,
+  summarizeOwnerThreads,
+} from "@t3tools/client-runtime/state/owner-threads";
+import {
   sortActiveThreadsByOrderKey,
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
@@ -46,6 +52,7 @@ import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
 
 import { relativeTime } from "../../lib/time";
+import { formatMessageTimestamp } from "./messageTimestamp";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -480,6 +487,8 @@ export interface ThreadListV2Item {
   readonly pinned: boolean;
   readonly wokeAt: string | null;
   readonly isLast: boolean;
+  /** On the owner shelf: the row drops the `【负责人…】` prefix and shows check-ins. */
+  readonly owner?: boolean;
 }
 
 export interface ThreadListV2Layout {
@@ -490,6 +499,11 @@ export interface ThreadListV2Layout {
   readonly attentionCount: number;
   readonly attentionVisibleCount: number;
   readonly attentionShelfHeaderIndex: number | null;
+  readonly ownerCount: number;
+  readonly ownerVisibleCount: number;
+  readonly ownerShelfHeaderIndex: number | null;
+  readonly ownerAwaitingCount: number;
+  readonly ownerOverLimit: boolean;
   readonly workingCount: number;
   readonly workingVisibleCount: number;
   readonly workingShelfHeaderIndex: number | null;
@@ -505,12 +519,22 @@ export interface ThreadListV2Layout {
   readonly contentOnlyThreadKeys: ReadonlySet<string>;
 }
 
+/** Resolved text for an owner row, so a minute tick that changes nothing keeps the row. */
+export interface ThreadListV2OwnerRow {
+  readonly name: string;
+  readonly kind: string | null;
+  readonly activityLabel: string;
+  readonly receiptLabel: string | null;
+  readonly receiptOverdue: boolean;
+}
+
 export interface ThreadListV2ThreadListItem {
   readonly type: "v2-thread";
   readonly key: string;
   readonly item: ThreadListV2Item;
   readonly snoozeWakeLabelText: string | undefined;
   readonly timeLabel: string;
+  readonly owner: ThreadListV2OwnerRow | null;
   readonly snoozePresetMinute: string | undefined;
   readonly showTrailingDivider: boolean;
   /** Include queued state in item equality; outbox writes do not update thread shells. */
@@ -531,6 +555,16 @@ export interface ThreadListV2AttentionShelfListItem {
   readonly type: "v2-attention-shelf";
   readonly key: "v2-attention-shelf";
   readonly count: number;
+  readonly expanded: boolean;
+  readonly disabled: boolean;
+}
+
+export interface ThreadListV2OwnerShelfListItem {
+  readonly type: "v2-owner-shelf";
+  readonly key: "v2-owner-shelf";
+  readonly count: number;
+  readonly awaitingCount: number;
+  readonly overLimit: boolean;
   readonly expanded: boolean;
   readonly disabled: boolean;
 }
@@ -574,6 +608,7 @@ export type ThreadListV2ListItem =
   | ThreadListV2ThreadListItem
   | ThreadListV2PendingListItem
   | ThreadListV2AttentionShelfListItem
+  | ThreadListV2OwnerShelfListItem
   | ThreadListV2WorkingShelfListItem
   | ThreadListV2PinnedDividerListItem
   | ThreadListV2ActiveDividerListItem
@@ -587,6 +622,7 @@ export function isThreadListV2ListItem(value: {
     value.type === "v2-thread" ||
     value.type === "v2-pending" ||
     value.type === "v2-attention-shelf" ||
+    value.type === "v2-owner-shelf" ||
     value.type === "v2-working-shelf" ||
     value.type === "v2-pinned-divider" ||
     value.type === "v2-active-divider" ||
@@ -610,8 +646,10 @@ export function threadListV2ListItemsAreEqual(
         previous.item.snoozed === item.item.snoozed &&
         previous.item.pinned === item.item.pinned &&
         previous.item.wokeAt === item.item.wokeAt &&
+        previous.item.owner === item.item.owner &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
         previous.timeLabel === item.timeLabel &&
+        ownerRowsAreEqual(previous.owner, item.owner) &&
         previous.snoozePresetMinute === item.snoozePresetMinute &&
         previous.showTrailingDivider === item.showTrailingDivider &&
         previous.hasQueuedMessages === item.hasQueuedMessages &&
@@ -630,6 +668,15 @@ export function threadListV2ListItemsAreEqual(
       return (
         previous.type === "v2-attention-shelf" &&
         previous.count === item.count &&
+        previous.expanded === item.expanded &&
+        previous.disabled === item.disabled
+      );
+    case "v2-owner-shelf":
+      return (
+        previous.type === "v2-owner-shelf" &&
+        previous.count === item.count &&
+        previous.awaitingCount === item.awaitingCount &&
+        previous.overLimit === item.overLimit &&
         previous.expanded === item.expanded &&
         previous.disabled === item.disabled
       );
@@ -659,6 +706,47 @@ export function threadListV2ListItemsAreEqual(
         previous.disabled === item.disabled
       );
   }
+}
+
+function ownerRowsAreEqual(
+  previous: ThreadListV2OwnerRow | null,
+  next: ThreadListV2OwnerRow | null,
+): boolean {
+  if (previous === null || next === null) return previous === next;
+  return (
+    previous.name === next.name &&
+    previous.kind === next.kind &&
+    previous.activityLabel === next.activityLabel &&
+    previous.receiptLabel === next.receiptLabel &&
+    previous.receiptOverdue === next.receiptOverdue
+  );
+}
+
+export function resolveThreadListV2OwnerRow(
+  thread: EnvironmentThreadShell,
+  now: string,
+  resolve: MessageResolver,
+): ThreadListV2OwnerRow | null {
+  const title = parseOwnerTitle(thread.title);
+  if (title === null) return null;
+  const nowMs = Date.parse(now);
+  const receipt = resolveOwnerReceipt(thread, { now });
+  return {
+    name: title.name,
+    kind: title.kind,
+    activityLabel: relativeTime(
+      resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
+      nowMs,
+      resolve,
+    ),
+    receiptLabel:
+      receipt === null
+        ? null
+        : receipt.overdue
+          ? resolve(msg("Check-in overdue"))
+          : resolve(msg`Next check-in ${{ time: formatMessageTimestamp(receipt.at, nowMs) }}`),
+    receiptOverdue: receipt?.overdue === true,
+  };
 }
 
 function resolveThreadListV2ItemTimeLabel(
@@ -691,6 +779,12 @@ export function buildThreadListV2ListItems(input: {
   readonly attentionVisibleCount?: number;
   readonly attentionShelfExpanded?: boolean;
   readonly attentionShelfHeaderIndex?: number | null;
+  readonly ownerCount?: number;
+  readonly ownerVisibleCount?: number;
+  readonly ownerShelfExpanded?: boolean;
+  readonly ownerShelfHeaderIndex?: number | null;
+  readonly ownerAwaitingCount?: number;
+  readonly ownerOverLimit?: boolean;
   readonly workingCount?: number;
   readonly workingVisibleCount?: number;
   readonly workingShelfExpanded?: boolean;
@@ -735,6 +829,14 @@ export function buildThreadListV2ListItems(input: {
       item,
       snoozeWakeLabelText,
       timeLabel: resolveThreadListV2ItemTimeLabel(item, snoozeWakeLabelText !== undefined, resolve),
+      owner:
+        item.owner === true
+          ? resolveThreadListV2OwnerRow(
+              item.thread,
+              input.snoozeLabelNow ?? new Date().toISOString(),
+              resolve,
+            )
+          : null,
       snoozePresetMinute,
       showTrailingDivider: false,
       hasQueuedMessages:
@@ -783,14 +885,37 @@ export function buildThreadListV2ListItems(input: {
     result.push(...threadItems.slice(attentionStart, attentionEnd));
   }
   const afterAttention = hasAttentionShelf ? attentionEnd : 0;
+  const ownerCount = input.ownerCount ?? 0;
+  const ownerShelfHeaderIndex = input.ownerShelfHeaderIndex ?? null;
+  const hasOwnerShelf = ownerShelfHeaderIndex !== null && ownerCount > 0;
+  const ownerStart = ownerShelfHeaderIndex ?? afterAttention;
+  const ownerEnd = hasOwnerShelf
+    ? Math.min(activeEnd, ownerStart + (input.ownerVisibleCount ?? 0))
+    : afterAttention;
+  if (hasOwnerShelf) {
+    if (ownerStart > afterAttention) {
+      result.push(...threadItems.slice(afterAttention, ownerStart));
+    }
+    result.push({
+      type: "v2-owner-shelf",
+      key: "v2-owner-shelf",
+      count: ownerCount,
+      awaitingCount: input.ownerAwaitingCount ?? 0,
+      overLimit: input.ownerOverLimit === true,
+      expanded: input.ownerShelfExpanded !== false,
+      disabled: shelfDisabled,
+    });
+    result.push(...threadItems.slice(ownerStart, ownerEnd));
+  }
+  const afterOwners = hasOwnerShelf ? ownerEnd : afterAttention;
   const hasWorkingShelf = workingShelfHeaderIndex !== null && workingCount > 0;
-  const workingStart = workingShelfHeaderIndex ?? afterAttention;
+  const workingStart = workingShelfHeaderIndex ?? afterOwners;
   const workingEnd = hasWorkingShelf
     ? Math.min(activeEnd, workingStart + workingVisibleCount)
-    : afterAttention;
+    : afterOwners;
   if (hasWorkingShelf) {
-    if (workingStart > afterAttention) {
-      result.push(...threadItems.slice(afterAttention, workingStart));
+    if (workingStart > afterOwners) {
+      result.push(...threadItems.slice(afterOwners, workingStart));
     }
     result.push({
       type: "v2-working-shelf",
@@ -801,7 +926,7 @@ export function buildThreadListV2ListItems(input: {
     });
     result.push(...threadItems.slice(workingStart, workingEnd));
   }
-  const nonWorkingStart = hasWorkingShelf ? workingEnd : afterAttention;
+  const nonWorkingStart = hasWorkingShelf ? workingEnd : afterOwners;
   const hasExplicitSectionDividers =
     input.pinnedHeaderIndex !== undefined || input.activeHeaderIndex !== undefined;
   if (hasExplicitSectionDividers) {
@@ -833,7 +958,7 @@ export function buildThreadListV2ListItems(input: {
     if (pinnedStart === null && activeStart === null && activeEnd > nonWorkingStart) {
       result.push(...threadItems.slice(nonWorkingStart, activeEnd));
     }
-  } else if (hasAttentionShelf || hasWorkingShelf) {
+  } else if (hasAttentionShelf || hasOwnerShelf || hasWorkingShelf) {
     if (activeEnd > nonWorkingStart) {
       result.push({
         type: "v2-active-divider",
@@ -914,6 +1039,7 @@ export function buildThreadListV2Items(input: {
   readonly workingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
   readonly attentionShelfExpanded?: boolean;
+  readonly ownerShelfExpanded?: boolean;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
   readonly snoozedShelfExpanded?: boolean;
@@ -945,6 +1071,7 @@ export function buildThreadListV2Items(input: {
 
   const workingShelfEnabled = input.workingShelfEnabled === true;
   const attention: EnvironmentThreadShell[] = [];
+  const owners: EnvironmentThreadShell[] = [];
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
   const working: EnvironmentThreadShell[] = [];
@@ -985,6 +1112,15 @@ export function buildThreadListV2Items(input: {
     }
     const supportsSettlement = input.settlementEnvironmentIds?.has(thread.environmentId) ?? true;
     const supportsSnooze = input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true;
+    const hasQueuedMessages =
+      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
+    const settledNow =
+      supportsSettlement && thread.settledOverride === "settled" && !hasQueuedMessages;
+    // Owners stay on their shelf while snoozed: the wake is their next check-in.
+    if (!settledNow && parseOwnerTitle(thread.title) !== null) {
+      owners.push(thread);
+      continue;
+    }
     if (supportsSnooze && effectiveSnoozed(thread, { now })) {
       snoozed.push(thread);
       if (
@@ -996,10 +1132,8 @@ export function buildThreadListV2Items(input: {
       }
       continue;
     }
-    const hasQueuedMessages =
-      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
     const isWorkingFn = input.isWorking ?? isThreadWorking;
-    if (supportsSettlement && thread.settledOverride === "settled" && !hasQueuedMessages) {
+    if (settledNow) {
       settled.push(thread);
     } else if (
       workingShelfEnabled &&
@@ -1051,6 +1185,11 @@ export function buildThreadListV2Items(input: {
       attentionCount: 0,
       attentionVisibleCount: 0,
       attentionShelfHeaderIndex: null,
+      ownerCount: 0,
+      ownerVisibleCount: 0,
+      ownerShelfHeaderIndex: null,
+      ownerAwaitingCount: 0,
+      ownerOverLimit: false,
       workingCount: 0,
       workingVisibleCount: 0,
       workingShelfHeaderIndex: null,
@@ -1069,6 +1208,13 @@ export function buildThreadListV2Items(input: {
     now,
     observedReturnAt: input.inboxReturnAt,
   });
+  const ownerOptions = {
+    now,
+    isWorking: input.isWorking,
+    observedReturnAt: input.inboxReturnAt,
+  };
+  const orderedOwners = sortOwnerThreads(owners, ownerOptions);
+  const ownerSummary = summarizeOwnerThreads(owners, ownerOptions);
   const orderedActive = workingShelfEnabled
     ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
     : applyPendingThreadOrder(sortThreadsForListV2(active), "active", pending);
@@ -1082,6 +1228,12 @@ export function buildThreadListV2Items(input: {
     input.attentionShelfExpanded !== false
       ? orderedAttention
       : orderedAttention.filter(
+          (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
+        );
+  const visibleOwners =
+    input.ownerShelfExpanded !== false
+      ? orderedOwners
+      : orderedOwners.filter(
           (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
         );
   const visibleWorking =
@@ -1131,6 +1283,18 @@ export function buildThreadListV2Items(input: {
       pinned: thread.pinnedAt != null,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
+    });
+  }
+  const ownerShelfHeaderIndex = orderedOwners.length > 0 ? items.length : null;
+  for (const thread of visibleOwners) {
+    items.push({
+      thread,
+      variant: "card",
+      snoozed: false,
+      pinned: thread.pinnedAt != null,
+      wokeAt: resolveThreadListV2WokeAt(thread, { now }),
+      isLast: false,
+      owner: true,
     });
   }
   const workingShelfHeaderIndex = orderedWorking.length > 0 ? items.length : null;
@@ -1204,6 +1368,11 @@ export function buildThreadListV2Items(input: {
     attentionCount: orderedAttention.length,
     attentionVisibleCount: visibleAttention.length,
     attentionShelfHeaderIndex,
+    ownerCount: orderedOwners.length,
+    ownerVisibleCount: visibleOwners.length,
+    ownerShelfHeaderIndex,
+    ownerAwaitingCount: ownerSummary.awaiting,
+    ownerOverLimit: ownerSummary.overLimit,
     workingCount: orderedWorking.length,
     workingVisibleCount: visibleWorking.length,
     workingShelfHeaderIndex,

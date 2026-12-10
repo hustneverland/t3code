@@ -77,6 +77,7 @@ import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { useThreadRowLayout } from "../threads/thread-row-layout";
 import {
   ThreadListV2AttentionShelfHeader,
+  ThreadListV2OwnerShelfHeader,
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SectionDivider,
@@ -404,10 +405,12 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     attentionShelfExpanded,
+    ownerShelfExpanded,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleAttentionShelf,
+    toggleOwnerShelf,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -452,6 +455,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     attentionShelfExpanded,
+    ownerShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -523,6 +527,18 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
+    if (item.type === "v2-owner-shelf") {
+      return (
+        <ThreadListV2OwnerShelfHeader
+          count={item.count}
+          awaitingCount={item.awaitingCount}
+          overLimit={item.overLimit}
+          disabled={item.disabled}
+          expanded={item.expanded}
+          onToggle={toggleOwnerShelf}
+        />
+      );
+    }
     if (item.type === "v2-working-shelf") {
       return (
         <ThreadListV2WorkingShelfHeader
@@ -583,6 +599,7 @@ export function HomeScreen(props: HomeScreenProps) {
         }
         snoozeWakeLabelText={item.snoozeWakeLabelText}
         timeLabel={item.timeLabel}
+        owner={item.owner}
         showTrailingDivider={item.showTrailingDivider}
         project={projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}
         providerInstance={resolveProviderInstance(thread)}

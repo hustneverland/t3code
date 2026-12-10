@@ -11611,6 +11611,19 @@
   ],
   "8be1390fa6f493b4": "Recolhe as threads que precisam de atenção.",
   "5c773649353d68a8": "Expande as threads que precisam de atenção.",
+  "0c0822d28380a54f": "Responsáveis",
+  "dfd3dfd470e4072b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversa de responsável"],
+        "other": [["count"], " conversas de responsáveis"]
+      }
+    ]
+  ],
+  "50ba14da10f5c47c": "Recolhe as conversas de responsáveis.",
+  "e03d99b60b75797f": "Expande as conversas de responsáveis.",
   "d5b0e09ba936e07b": "Trabalhando",
   "d6b473a058bd2034": [
     [
@@ -11652,6 +11665,8 @@
   "4eee0e126aaba815": "Dispensar notificação de despertar",
   "3b5b5a99c61ce092": "Despertou",
   "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
+  "6e273cbecdaed47a": [["count"], " aguardando você"],
+  "4b8605d425f2aa5a": ["Mais de ", ["limit"]],
   "2901319785f41e37": ["Descartar ", ["title"]],
   "70989c70aca57392": "Não enviadas",
   "6ca37631ec036fbf": "Abre o rascunho no editor de nova tarefa. Deslize para a esquerda para descartar.",
@@ -11774,6 +11789,8 @@
   ],
   "c28d4acb59f3bc45": "mensagens na fila para envio",
   "c222cb94d9e147e5": "regenerando título",
+  "93d802ce790d4044": "Retorno atrasado",
+  "8a7201b1460eee57": ["Próximo retorno ", ["time"]],
   "9d8419ae066f8832": "Reordenar",
   "912fa18b4e5bb780": "Reabrir",
   "1fd83569bffef27c": "Cancelar adiamento",

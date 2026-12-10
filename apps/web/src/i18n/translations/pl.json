@@ -8438,6 +8438,9 @@
   "1c8202dc72ed807c": "Przypięte",
   "8b3ee7b50779e776": "Recent",
   "7b65a08d1da25494": "Wymaga uwagi",
+  "8dd2d06490cc11e0": "Odpowiedzialni",
+  "6e273cbecdaed47a": [["count"], " czeka na Ciebie"],
+  "4b8605d425f2aa5a": ["Ponad ", ["limit"]],
   "abfca5724188e907": "Pracujące",
   "738ac7479292dfc6": "Uśpione",
   "663f4b255cfd45d7": "Dokończone",
@@ -22513,6 +22516,8 @@
       }
     ]
   ],
+  "93d802ce790d4044": "Raport spóźniony",
+  "8a7201b1460eee57": ["Następny raport ", ["time"]],
   "5b43574dce682f85": "Wystąpił błąd",
   "f923e3ed6cf7fd31": "Uśpij wątek",
   "9440a93941cd8f94": "Konfigurowanie",

@@ -11652,6 +11652,19 @@
   ],
   "8be1390fa6f493b4": "Blendet Threads mit Handlungsbedarf aus.",
   "5c773649353d68a8": "Blendet Threads mit Handlungsbedarf ein.",
+  "0c0822d28380a54f": "Verantwortliche",
+  "dfd3dfd470e4072b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Verantwortlichen-Thread"],
+        "other": [["count"], " Verantwortlichen-Threads"]
+      }
+    ]
+  ],
+  "50ba14da10f5c47c": "Klappt die Verantwortlichen-Threads ein.",
+  "e03d99b60b75797f": "Klappt die Verantwortlichen-Threads aus.",
   "d5b0e09ba936e07b": "In Arbeit",
   "d6b473a058bd2034": [
     [
@@ -11693,6 +11706,8 @@
   "4eee0e126aaba815": "Aufgeweckt-Hinweis schließen",
   "3b5b5a99c61ce092": "Aufgeweckt",
   "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
+  "6e273cbecdaed47a": [["count"], " warten auf dich"],
+  "4b8605d425f2aa5a": ["Mehr als ", ["limit"]],
   "2901319785f41e37": [["title"], " verwerfen"],
   "70989c70aca57392": "Nicht gesendet",
   "6ca37631ec036fbf": "Öffnet den Entwurf im Eingabefeld für neue Aufgaben. Nach links wischen zum Verwerfen.",
@@ -11815,6 +11830,8 @@
   ],
   "c28d4acb59f3bc45": "Nachrichten zum Senden eingereiht",
   "c222cb94d9e147e5": "Titel wird neu generiert",
+  "93d802ce790d4044": "Rückmeldung überfällig",
+  "8a7201b1460eee57": ["Nächste Rückmeldung ", ["time"]],
   "9d8419ae066f8832": "Neu anordnen",
   "912fa18b4e5bb780": "Erledigt aufheben",
   "1fd83569bffef27c": "Zurückstellen aufheben",

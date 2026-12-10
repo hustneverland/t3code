@@ -79,6 +79,7 @@ import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import { threadCanArchive } from "../home/threadArchive";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { OWNER_SHELF_SOFT_LIMIT } from "@t3tools/client-runtime/state/owner-threads";
 import {
   threadListV2ShowMoreAccessibilityLabel,
   resolveThreadListV2SnoozeGateExpiryMs,
@@ -91,6 +92,7 @@ import {
   resolveThreadListV2SwipeActions,
   layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
+  type ThreadListV2OwnerRow,
   type ThreadListV2Status,
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
@@ -360,7 +362,9 @@ const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
 function ThreadListV2Section(props: {
   readonly label: string;
   readonly pane?: "screen" | "sidebar";
-  readonly tone?: "default" | "attention" | "snoozed" | "working";
+  readonly tone?: "default" | "attention" | "owner" | "snoozed" | "working";
+  /** Short notes after the label, such as how many owners wait on the user. */
+  readonly notes?: ReactNode;
   readonly disclosure?: {
     readonly expanded: boolean;
     readonly disabled?: boolean;
@@ -371,7 +375,7 @@ function ThreadListV2Section(props: {
 }) {
   const attention = props.tone === "attention";
   const snoozed = props.tone === "snoozed";
-  const working = props.tone === "working";
+  const working = props.tone === "working" || props.tone === "owner";
   const sidebarPane = props.pane === "sidebar";
   const className = cn(
     "mb-1.5 mt-4 flex-row items-center gap-2.5",
@@ -395,6 +399,7 @@ function ThreadListV2Section(props: {
       >
         {props.label}
       </Text>
+      {props.notes}
       <View
         className={cn(
           "h-px flex-1",
@@ -477,6 +482,19 @@ const SHELF_COPY = {
     collapse: msg("Collapses the threads needing attention."),
     expand: msg("Expands the threads needing attention."),
   },
+  owner: {
+    label: msg({ context: "thread list section: delegated owner threads" })`Owners`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} owner thread`,
+          other: part`${{ count }} owner threads`,
+        },
+      )}`,
+    collapse: msg("Collapses the owner threads."),
+    expand: msg("Expands the owner threads."),
+  },
   working: {
     label: msg({ context: "thread list section" })`Working`,
     count: ({ count }: { count: number }) =>
@@ -546,6 +564,84 @@ export const ThreadListV2AttentionShelfHeader = memo(function ThreadListV2Attent
 ) {
   return <ThreadListV2ShelfHeader {...props} kind="attention" />;
 });
+
+/** Always shows its count, plus how many owners wait on the user and whether there are too many. */
+export const ThreadListV2OwnerShelfHeader = memo(function ThreadListV2OwnerShelfHeader(
+  props: ThreadListV2ShelfHeaderProps & {
+    readonly awaitingCount: number;
+    readonly overLimit: boolean;
+  },
+) {
+  const gt = useGT();
+  const m = useMessages();
+  const copy = SHELF_COPY.owner;
+  const label = m(copy.label);
+  return (
+    <ThreadListV2Section
+      label={gt`${{ label }} (${{ count: props.count }})`}
+      pane={props.pane}
+      tone="owner"
+      notes={
+        <>
+          {props.awaitingCount > 0 ? (
+            <Text
+              className="flex-shrink text-xs font-t3-medium text-warning-foreground"
+              numberOfLines={1}
+            >
+              {gt`${{ count: props.awaitingCount }} waiting on you`}
+            </Text>
+          ) : null}
+          {props.overLimit ? (
+            <Text
+              className="flex-shrink text-xs font-t3-medium text-danger-foreground"
+              numberOfLines={1}
+            >
+              {gt`More than ${{ limit: String(OWNER_SHELF_SOFT_LIMIT) }}`}
+            </Text>
+          ) : null}
+        </>
+      }
+      disclosure={{
+        expanded: props.expanded,
+        disabled: props.disabled,
+        onToggle: props.onToggle,
+        accessibilityLabel: m(copy.count({ count: props.count })),
+        accessibilityHint: m(props.expanded ? copy.collapse : copy.expand),
+      }}
+    />
+  );
+});
+
+function ThreadListV2OwnerLine(props: {
+  readonly owner: ThreadListV2OwnerRow;
+  readonly className: string;
+}) {
+  return (
+    <View className="mt-0.5 flex-row items-center gap-1.5">
+      {props.owner.kind ? (
+        <View className="rounded bg-primary/10 px-1">
+          <Text className="text-xs font-t3-medium text-primary-text" numberOfLines={1}>
+            {props.owner.kind}
+          </Text>
+        </View>
+      ) : null}
+      <Text className={cn("text-xs tabular-nums", props.className)}>
+        {props.owner.activityLabel}
+      </Text>
+      {props.owner.receiptLabel === null ? null : (
+        <Text
+          className={cn(
+            "min-w-0 flex-shrink text-xs",
+            props.owner.receiptOverdue ? "font-t3-medium text-danger-foreground" : props.className,
+          )}
+          numberOfLines={1}
+        >
+          {props.owner.receiptLabel}
+        </Text>
+      )}
+    </View>
+  );
+}
 
 export const ThreadListV2WorkingShelfHeader = memo(function ThreadListV2WorkingShelfHeader(
   props: ThreadListV2ShelfHeaderProps,
@@ -926,6 +1022,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly wokeAt: string | null;
   readonly snoozeWakeLabelText?: string;
   readonly timeLabel: string;
+  readonly owner?: ThreadListV2OwnerRow | null;
   readonly snoozePresetMinute: string | undefined;
   readonly resolvedSnoozePresets: ReadonlyArray<SnoozePreset> | undefined;
   readonly project: EnvironmentProject | null;
@@ -1601,9 +1698,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? primaryAction.swipeHint
       : primaryAction.swipeSnoozeHint;
 
+  const owner = props.owner ?? null;
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
-    title: thread.title,
+    title: owner?.name ?? thread.title,
     titleClassName: cn(
       "text-base",
       !recede && "font-t3-medium",
@@ -1709,7 +1807,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ) : undefined
       }
       belowTitle={
-        props.searchMatch ? (
+        owner ? (
+          <ThreadListV2OwnerLine
+            owner={owner}
+            className={
+              selected
+                ? selectedThreadRowColors.mutedForegroundClassName
+                : rowAppearance.tertiaryForegroundClassName
+            }
+          />
+        ) : props.searchMatch ? (
           <ThreadSearchMatchExcerpt
             sidebar={sidebarPane}
             match={props.searchMatch}

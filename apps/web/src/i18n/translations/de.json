@@ -7743,6 +7743,9 @@
   "1c8202dc72ed807c": "Angeheftet",
   "8b3ee7b50779e776": "Recent",
   "7b65a08d1da25494": "Handlungsbedarf",
+  "8dd2d06490cc11e0": "Verantwortliche",
+  "6e273cbecdaed47a": [["count"], " warten auf dich"],
+  "4b8605d425f2aa5a": ["Mehr als ", ["limit"]],
   "abfca5724188e907": "In Arbeit",
   "738ac7479292dfc6": "Zurückgestellt",
   "663f4b255cfd45d7": "Erledigt",
@@ -21048,6 +21051,8 @@
       }
     ]
   ],
+  "93d802ce790d4044": "Rückmeldung überfällig",
+  "8a7201b1460eee57": ["Nächste Rückmeldung ", ["time"]],
   "5b43574dce682f85": "Fehler aufgetreten",
   "f923e3ed6cf7fd31": "Thread zurückstellen",
   "9440a93941cd8f94": "Wird eingerichtet",

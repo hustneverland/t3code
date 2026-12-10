@@ -22,6 +22,7 @@ import {
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
+import { parseOwnerTitle, resolveOwnerReceipt } from "@t3tools/client-runtime/state/owner-threads";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
@@ -92,7 +93,11 @@ import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
 } from "../../state/session";
-import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+import {
+  formatRelativeTime,
+  formatUpcomingTimestamp,
+  parseTimestampDate,
+} from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -203,6 +208,55 @@ function RelativeTimeLabel(props: { timestamp: string | null }) {
   return props.timestamp === null
     ? null
     : compactSidebarTimeLabel(props.timestamp, Date.parse(`${nowMinute}:00.000Z`), m);
+}
+
+/** Owner rows: when the thread last moved and when it is due to check in next. */
+function OwnerMetaLine(props: { thread: SidebarThreadSummary; timestampFormat: TimestampFormat }) {
+  const nowMinute = useNowMinute();
+  const gt = useGT();
+  const m = useMessages();
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
+  const activityAt = resolveThreadActivityTimestamp(props.thread);
+  const activity = activityAt === null ? null : formatRelativeTime(activityAt, nowMs, m);
+  const receipt = resolveOwnerReceipt(props.thread, { now: new Date(nowMs).toISOString() });
+  return (
+    <div
+      data-testid="sidebar-owner-meta"
+      className="mt-0.5 flex h-4 min-w-0 items-center gap-1.5 overflow-hidden text-secondary-label text-xs"
+    >
+      {activity ? <span className="shrink-0 tabular-nums">{activity.label}</span> : null}
+      {receipt === null ? null : receipt.overdue ? (
+        <span
+          data-testid="sidebar-owner-receipt"
+          className="inline-flex min-w-0 items-center gap-1 truncate font-medium text-destructive-foreground"
+        >
+          <AlarmClockIcon aria-hidden className="size-3 shrink-0" />
+          {gt`Check-in overdue`}
+        </span>
+      ) : (
+        <span
+          data-testid="sidebar-owner-receipt"
+          className="inline-flex min-w-0 items-center gap-1 truncate"
+        >
+          <AlarmClockIcon aria-hidden className="size-3 shrink-0" />
+          {gt`Next check-in ${{
+            time: formatUpcomingTimestamp(receipt.at, props.timestampFormat, nowMs, undefined, m),
+          }}`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function OwnerKindBadge(props: { kind: string }) {
+  return (
+    <span
+      data-testid="sidebar-owner-kind"
+      className="inline-flex h-4 shrink-0 items-center rounded-sm bg-info/12 px-1 text-2xs font-medium text-info-foreground"
+    >
+      {props.kind}
+    </span>
+  );
 }
 
 export function JumpHintBadge(props: { label: string }) {
@@ -540,13 +594,15 @@ export function sidebarCardHeightRem(input: {
   bottomFolds: boolean;
   titleLine: Exclude<SidebarRowLine, "hidden">;
   reservesWrappedTitle: boolean;
+  ownerLine?: boolean;
 }): number {
   return (
     (16 +
       20 +
       (input.middleFolds ? 0 : 24) +
       (input.bottomFolds ? 0 : input.titleLine === "bottom" ? 22 : 18) +
-      (input.reservesWrappedTitle ? 20 : 0)) /
+      (input.reservesWrappedTitle ? 20 : 0) +
+      (input.ownerLine ? 18 : 0)) /
     16
   );
 }
@@ -714,6 +770,8 @@ type SidebarThreadRowProps = {
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
+  /** Rows on the owner shelf show the title without its `【负责人…】` prefix, the kind, and check-ins. */
+  owner?: boolean | undefined;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -833,6 +891,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     };
   };
   const isRegeneratingTitle = thread.titleRegeneration != null;
+  const ownerTitle = props.owner ? parseOwnerTitle(thread.title) : null;
+  const displayTitle = ownerTitle?.name ?? thread.title;
+  const ownerKindBadge = ownerTitle?.kind ? <OwnerKindBadge kind={ownerTitle.kind} /> : null;
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
@@ -1249,11 +1310,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       : "text-secondary-label/70",
               ),
       )}
-      dir={textDirection(thread.title)}
+      dir={textDirection(displayTitle)}
     >
-      {thread.title}
+      {displayTitle}
       {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+        <ActivityShimmerOverlay className="truncate">{displayTitle}</ActivityShimmerOverlay>
       ) : null}
     </span>
   );
@@ -1617,6 +1678,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "title":
         return (
           <>
+            {ownerKindBadge}
             {title}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
@@ -1722,6 +1784,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     bottomFolds,
     titleLine,
     reservesWrappedTitle: titleWraps && !titleGrows,
+    ownerLine: props.owner === true,
   })}rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
@@ -1807,6 +1870,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               </span>
             )}
             {draftIndicator}
+            {ownerKindBadge}
             {title}
             {multiline ? titleLineItems : null}
             {pinIndicator}
@@ -2173,6 +2237,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             </div>
           )}
           {metaLine}
+          {props.owner ? (
+            <OwnerMetaLine thread={thread} timestampFormat={props.timestampFormat} />
+          ) : null}
         </div>
       </ThreadHoverCardTrigger>
     </li>

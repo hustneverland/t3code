@@ -203,6 +203,7 @@ import {
   isThreadNeedsAttention,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
+  parseOwnerTitle,
   planSidebarThreadDrop,
   reduceSidebarProjectScopeMenuState,
   resolveAdjacentThreadId,
@@ -220,8 +221,11 @@ import {
   sidebarThreadKeyAtY,
   sortAttentionThreads,
   sortInboxThreadsByReturn,
+  sortOwnerThreads,
   sortPinnedThreadsForSidebar,
+  OWNER_SHELF_SOFT_LIMIT,
   sortThreadsForSidebar,
+  summarizeOwnerThreads,
   sortWorkingThreadsBySend,
   useSnoozeWakeClock,
   threadShortcutContext,
@@ -364,6 +368,7 @@ const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 const ATTENTION_SHELF_EXPANDED_KEY = "t3code:sidebar:attention-expanded";
+const OWNER_SHELF_EXPANDED_KEY = "t3code:sidebar:owner-expanded";
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -507,6 +512,11 @@ function useSidebarThreads(input: {
     true,
     Schema.Boolean,
   );
+  const [ownerShelfExpanded, setOwnerShelfExpanded] = useLocalStorage(
+    OWNER_SHELF_EXPANDED_KEY,
+    true,
+    Schema.Boolean,
+  );
   const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
@@ -537,6 +547,7 @@ function useSidebarThreads(input: {
 
   const {
     attentionThreads,
+    ownerThreads,
     pinnedThreads,
     activeThreads,
     workingThreads,
@@ -585,6 +596,9 @@ function useSidebarThreads(input: {
   const visibleAttentionThreads = attentionShelfExpanded
     ? attentionThreads
     : routeThreadOnly(attentionThreads, routeRowThreadKey);
+  const visibleOwnerThreads = ownerShelfExpanded
+    ? ownerThreads
+    : routeThreadOnly(ownerThreads, routeRowThreadKey);
   const projectFolders =
     folderGroups === null
       ? null
@@ -614,6 +628,7 @@ function useSidebarThreads(input: {
         });
   const orderedThreads = [
     ...visibleAttentionThreads,
+    ...visibleOwnerThreads,
     ...visibleWorkingThreads,
     ...pinnedThreads,
     ...(projectFolders === null
@@ -625,6 +640,7 @@ function useSidebarThreads(input: {
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
     [attentionThreads, "attention"],
+    [ownerThreads, "owner"],
     [pinnedThreads, "pinned"],
     [activeThreads, "active"],
     [workingThreads, "working"],
@@ -639,6 +655,7 @@ function useSidebarThreads(input: {
     workingShelfEnabled,
     searchableThreads: [
       ...attentionThreads,
+      ...ownerThreads,
       ...pinnedThreads,
       ...activeThreads,
       ...workingThreads,
@@ -662,6 +679,8 @@ function useSidebarThreads(input: {
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     attentionShelfExpanded,
     toggleAttentionShelf: () => setAttentionShelfExpanded((value) => !value),
+    ownerShelfExpanded,
+    toggleOwnerShelf: () => setOwnerShelfExpanded((value) => !value),
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
@@ -677,6 +696,7 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
     visibleAttentionThreads,
+    visibleOwnerThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
@@ -711,6 +731,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const visible = filterSidebarV2VisibleThreads(threads, scopedProjectKeys, delegatedUnderParent);
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   const attention: EnvironmentThreadShell[] = [];
+  // Keyed by the copy carrying this device's visit time, which owner state reads.
+  const owners = new Map<EnvironmentThreadShell, EnvironmentThreadShell>();
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
   const working: EnvironmentThreadShell[] = [];
@@ -745,20 +767,29 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
         optimisticDrop.occurredAt,
         optimisticDrop.assignedKeys.get(threadKey),
       );
+      const dropped = optimisticDrop.clearsSnooze
+        ? projected
+        : { ...projected, snoozedAt: thread.snoozedAt, snoozedUntil: thread.snoozedUntil };
+      if (optimisticDrop.section !== "settled" && parseOwnerTitle(dropped.title) !== null) {
+        owners.set(withLastVisitedAt(dropped, threadKey), dropped);
+        continue;
+      }
       (optimisticDrop.section === "pinned"
         ? pinned
         : optimisticDrop.section === "settled"
           ? settled
           : inbox(projected, true)
-      ).push(
-        optimisticDrop.clearsSnooze
-          ? projected
-          : { ...projected, snoozedAt: thread.snoozedAt, snoozedUntil: thread.snoozedUntil },
-      );
+      ).push(dropped);
     } else {
+      const settledNow = configLoaded && thread.settledOverride === "settled";
+      // Owners stay on their shelf while snoozed: the wake is their next check-in.
+      if (!settledNow && parseOwnerTitle(thread.title) !== null) {
+        owners.set(withLastVisitedAt(thread, threadKey), thread);
+        continue;
+      }
       const section = resolveSidebarThreadSection({
         snoozed: configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
-        settled: configLoaded && thread.settledOverride === "settled",
+        settled: settledNow,
         pinned: thread.pinnedAt != null,
       });
       if (section === "snoozed") {
@@ -786,6 +817,12 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     now: preciseNow,
     observedReturnAt: inboxObservation.returnedAt,
   });
+  const ownerOptions = {
+    now: preciseNow,
+    isWorking: inboxObservation.isWorking,
+    observedReturnAt: inboxObservation.returnedAt,
+  };
+  const ownerViews = [...owners.keys()];
   const sortedPinned = sortPinnedThreadsForSidebar(pinned);
   const sortedActive = sortActiveBySend
     ? sortWorkingThreadsBySend(active)
@@ -794,6 +831,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       : sortThreadsForSidebar(active);
   return {
     attentionThreads: sortedAttention,
+    ownerThreads: sortOwnerThreads(ownerViews, ownerOptions).map((view) => owners.get(view)!),
+    ownerSummary: summarizeOwnerThreads(ownerViews, ownerOptions),
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
         ? sortedPinned
@@ -1448,6 +1487,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const {
     workingShelfEnabled,
     attentionThreads,
+    ownerThreads,
+    ownerSummary,
     pinnedThreads,
     draggableThreadKeys,
     activeReorderableThreadKeys,
@@ -1470,6 +1511,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleWorkingShelf,
     attentionShelfExpanded,
     toggleAttentionShelf,
+    ownerShelfExpanded,
+    toggleOwnerShelf,
     projectFolders,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
@@ -1477,6 +1520,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visibleSnoozedThreads,
     visibleWorkingThreads,
     visibleAttentionThreads,
+    visibleOwnerThreads,
     orderedThreadKeys,
     threadByKey,
     settledThreadKeys,
@@ -1910,6 +1954,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectFolders !== null ||
     dragState?.contextDrag === true ||
     dragState?.activeSection === "attention" ||
+    dragState?.activeSection === "owner" ||
     dragState?.activeSection === "working";
   const dragTargetSection = isContextDrag ? null : (dragState?.targetSection ?? null);
   const finishThreadDrag = (started: boolean) => {
@@ -2099,7 +2144,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const viewport = list?.closest('[data-slot="scroll-area-viewport"]');
     dragScrollRef.current = viewport ? { viewport, top: viewport.scrollTop } : null;
     const header = list?.querySelector<HTMLElement>('[data-testid="sidebar-pinned-header"]');
-    if (list && header && activeSection !== "working" && activeSection !== "attention") {
+    if (
+      list &&
+      header &&
+      activeSection !== "working" &&
+      activeSection !== "attention" &&
+      activeSection !== "owner"
+    ) {
       const listRect = list.getBoundingClientRect();
       const scale = list.offsetWidth > 0 ? listRect.width / list.offsetWidth : 1;
       dragLabelOffsetRef.current =
@@ -2131,6 +2182,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (
       !hasProjectFolders &&
       attentionThreads.length +
+        ownerThreads.length +
         pinnedThreads.length +
         activeThreads.length +
         workingThreads.length +
@@ -2144,6 +2196,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (attentionThreads.length > 0) {
       items.push({ kind: "marker", marker: "attention-header" });
       items.push(...rowsOf(visibleAttentionThreads, "attention"));
+    }
+    if (ownerThreads.length > 0) {
+      items.push({ kind: "marker", marker: "owner-header" });
+      items.push(...rowsOf(visibleOwnerThreads, "owner"));
     }
     if (workingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
@@ -2206,6 +2262,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
   const shelfExpansionKey = [
     attentionShelfExpanded,
+    ownerShelfExpanded,
     workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
@@ -3633,6 +3690,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !hasProjectFolders &&
           visibleDraftSessionCount === 0 &&
           attentionThreads.length +
+            ownerThreads.length +
             pinnedThreads.length +
             activeThreads.length +
             workingThreads.length +
@@ -3716,6 +3774,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       );
                       const isCard =
                         section === "attention" ||
+                        section === "owner" ||
                         section === "active" ||
                         section === "pinned" ||
                         section === "working";
@@ -3742,6 +3801,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           navigationParent={
                             folderRow ??
                             (section === "attention" ||
+                            section === "owner" ||
                             section === "working" ||
                             section === "snoozed" ||
                             section === "settled"
@@ -3759,6 +3819,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           snoozeSupported={serverConfigs.has(thread.environmentId)}
                           pinningSupported={serverConfigs.has(thread.environmentId)}
                           isPinned={thread.pinnedAt != null}
+                          owner={section === "owner"}
                           dropVerb={
                             dragState?.activeKey === threadKey
                               ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
@@ -3962,12 +4023,55 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           break;
+                        case "owner-header":
+                          items.push(
+                            <SidebarSectionHeader
+                              key="owner-shelf-header"
+                              marker="owner-header"
+                              {...(attentionThreads.length > 0 ? { className: "mt-2" } : {})}
+                              label={gt({
+                                context: "sidebar section: delegated owner threads",
+                              })`Owners`}
+                              count={ownerThreads.length}
+                              notes={
+                                ownerSummary.awaiting > 0 || ownerSummary.overLimit ? (
+                                  <>
+                                    {ownerSummary.awaiting > 0 ? (
+                                      <span
+                                        data-testid="sidebar-owner-awaiting"
+                                        className="font-normal text-warning-foreground"
+                                      >
+                                        {" · "}
+                                        {gt`${{ count: ownerSummary.awaiting }} waiting on you`}
+                                      </span>
+                                    ) : null}
+                                    {ownerSummary.overLimit ? (
+                                      <span
+                                        data-testid="sidebar-owner-over-limit"
+                                        className="font-normal text-destructive-foreground"
+                                      >
+                                        {" · "}
+                                        {gt`More than ${{ limit: String(OWNER_SHELF_SOFT_LIMIT) }}`}
+                                      </span>
+                                    ) : null}
+                                  </>
+                                ) : null
+                              }
+                              toggle={{
+                                expanded: ownerShelfExpanded,
+                                onToggle: toggleOwnerShelf,
+                              }}
+                            />,
+                          );
+                          break;
                         case "working-header":
                           items.push(
                             <SidebarSectionHeader
                               key="working-shelf-header"
                               marker="working-header"
-                              {...(attentionThreads.length > 0 ? { className: "mt-2" } : {})}
+                              {...(attentionThreads.length + ownerThreads.length > 0
+                                ? { className: "mt-2" }
+                                : {})}
                               label={gt({ context: "sidebar section" })`Working`}
                               count={workingThreads.length}
                               toggle={{

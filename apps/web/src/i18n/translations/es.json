@@ -7682,6 +7682,9 @@
   "1c8202dc72ed807c": "Fijados",
   "8b3ee7b50779e776": "Recent",
   "7b65a08d1da25494": "Requiere atención",
+  "8dd2d06490cc11e0": "Responsables",
+  "6e273cbecdaed47a": [["count"], " esperan tu respuesta"],
+  "4b8605d425f2aa5a": ["Más de ", ["limit"]],
   "abfca5724188e907": "En curso",
   "738ac7479292dfc6": "Pospuestos",
   "663f4b255cfd45d7": "Resueltos",
@@ -20966,6 +20969,8 @@
       }
     ]
   ],
+  "93d802ce790d4044": "Informe atrasado",
+  "8a7201b1460eee57": ["Próximo informe ", ["time"]],
   "5b43574dce682f85": "Se produjo un error",
   "f923e3ed6cf7fd31": "Posponer hilo",
   "9440a93941cd8f94": "Preparando",

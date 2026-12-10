@@ -11414,6 +11414,19 @@
   ],
   "8be1390fa6f493b4": "Collapses the threads needing attention.",
   "5c773649353d68a8": "Expands the threads needing attention.",
+  "0c0822d28380a54f": "Owners",
+  "dfd3dfd470e4072b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " owner thread"],
+        "other": [["count"], " owner threads"]
+      }
+    ]
+  ],
+  "50ba14da10f5c47c": "Collapses the owner threads.",
+  "e03d99b60b75797f": "Expands the owner threads.",
   "d5b0e09ba936e07b": "Working",
   "d6b473a058bd2034": [
     [
@@ -11455,6 +11468,8 @@
   "4eee0e126aaba815": "Dismiss Woke notification",
   "3b5b5a99c61ce092": "Woke",
   "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
+  "6e273cbecdaed47a": [["count"], " waiting on you"],
+  "4b8605d425f2aa5a": ["More than ", ["limit"]],
   "2901319785f41e37": ["Discard ", ["title"]],
   "70989c70aca57392": "Unsent",
   "6ca37631ec036fbf": "Opens the draft in the new task composer. Swipe left to discard.",
@@ -11577,6 +11592,8 @@
   ],
   "c28d4acb59f3bc45": "messages queued to send",
   "c222cb94d9e147e5": "regenerating title",
+  "93d802ce790d4044": "Check-in overdue",
+  "8a7201b1460eee57": ["Next check-in ", ["time"]],
   "9d8419ae066f8832": "Reorder",
   "912fa18b4e5bb780": "Unsettle",
   "1fd83569bffef27c": "Unsnooze",

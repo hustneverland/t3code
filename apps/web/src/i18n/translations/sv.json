@@ -7620,6 +7620,9 @@
   "1c8202dc72ed807c": "Fästa",
   "8b3ee7b50779e776": "Recent",
   "7b65a08d1da25494": "Kräver uppmärksamhet",
+  "8dd2d06490cc11e0": "Ansvariga",
+  "6e273cbecdaed47a": [["count"], " väntar på dig"],
+  "4b8605d425f2aa5a": ["Fler än ", ["limit"]],
   "abfca5724188e907": "Arbetar",
   "738ac7479292dfc6": "Snoozade",
   "663f4b255cfd45d7": "Klara",
@@ -20877,6 +20880,8 @@
       }
     ]
   ],
+  "93d802ce790d4044": "Avstämning försenad",
+  "8a7201b1460eee57": ["Nästa avstämning ", ["time"]],
   "5b43574dce682f85": "Ett fel uppstod",
   "f923e3ed6cf7fd31": "Snooza tråd",
   "9440a93941cd8f94": "Konfigurerar",

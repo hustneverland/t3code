@@ -7682,6 +7682,9 @@
   "1c8202dc72ed807c": "Fixadas",
   "8b3ee7b50779e776": "Recent",
   "7b65a08d1da25494": "Precisa de atenção",
+  "8dd2d06490cc11e0": "Responsáveis",
+  "6e273cbecdaed47a": [["count"], " aguardando você"],
+  "4b8605d425f2aa5a": ["Mais de ", ["limit"]],
   "abfca5724188e907": "Trabalhando",
   "738ac7479292dfc6": "Adiadas",
   "663f4b255cfd45d7": "Concluídas",
@@ -20994,6 +20997,8 @@
       }
     ]
   ],
+  "93d802ce790d4044": "Retorno atrasado",
+  "8a7201b1460eee57": ["Próximo retorno ", ["time"]],
   "5b43574dce682f85": "Ocorreu um erro",
   "f923e3ed6cf7fd31": "Adiar thread",
   "9440a93941cd8f94": "Configurando",

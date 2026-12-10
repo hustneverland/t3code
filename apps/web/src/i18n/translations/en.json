@@ -7543,6 +7543,9 @@
   "1c8202dc72ed807c": "Pinned",
   "8b3ee7b50779e776": "Recent",
   "7b65a08d1da25494": "Needs attention",
+  "8dd2d06490cc11e0": "Owners",
+  "6e273cbecdaed47a": [["count"], " waiting on you"],
+  "4b8605d425f2aa5a": ["More than ", ["limit"]],
   "abfca5724188e907": "Working",
   "738ac7479292dfc6": "Snoozed",
   "663f4b255cfd45d7": "Settled",
@@ -20707,6 +20710,8 @@
       }
     ]
   ],
+  "93d802ce790d4044": "Check-in overdue",
+  "8a7201b1460eee57": ["Next check-in ", ["time"]],
   "5b43574dce682f85": "Error occurred",
   "f923e3ed6cf7fd31": "Snooze thread",
   "9440a93941cd8f94": "Setting up",

@@ -84,6 +84,7 @@ export function useThreadListV2(input: {
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
   readonly attentionShelfExpanded: boolean;
+  readonly ownerShelfExpanded: boolean;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
@@ -172,6 +173,7 @@ export function useThreadListV2(input: {
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
         attentionShelfExpanded: input.attentionShelfExpanded,
+        ownerShelfExpanded: input.ownerShelfExpanded,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
@@ -205,6 +207,7 @@ export function useThreadListV2(input: {
       workingShelfEnabled,
       input.workingShelfExpanded,
       input.attentionShelfExpanded,
+      input.ownerShelfExpanded,
       inbox.returnedAt,
       inbox.isWorking,
       input.snoozedShelfExpanded,
@@ -244,6 +247,12 @@ export function useThreadListV2(input: {
         attentionVisibleCount: layout.attentionVisibleCount,
         attentionShelfExpanded: input.attentionShelfExpanded,
         attentionShelfHeaderIndex: layout.attentionShelfHeaderIndex,
+        ownerCount: layout.ownerCount,
+        ownerVisibleCount: layout.ownerVisibleCount,
+        ownerShelfExpanded: input.ownerShelfExpanded,
+        ownerShelfHeaderIndex: layout.ownerShelfHeaderIndex,
+        ownerAwaitingCount: layout.ownerAwaitingCount,
+        ownerOverLimit: layout.ownerOverLimit,
         workingCount: layout.workingCount,
         workingVisibleCount: layout.workingVisibleCount,
         workingShelfExpanded: input.workingShelfExpanded,
@@ -267,6 +276,7 @@ export function useThreadListV2(input: {
       layout,
       pendingTasks,
       input.attentionShelfExpanded,
+      input.ownerShelfExpanded,
       input.workingShelfExpanded,
       input.snoozedShelfExpanded,
       input.settledShelfExpanded,

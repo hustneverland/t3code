@@ -121,10 +121,17 @@ export function SidebarDragBoundary(props: {
 }
 
 export function SidebarSectionHeader(props: {
-  marker: "attention-header" | "working-header" | "snoozed-header" | "settled-header";
+  marker:
+    | "attention-header"
+    | "owner-header"
+    | "working-header"
+    | "snoozed-header"
+    | "settled-header";
   label: string;
   /** A muted trailing count. */
   count: number;
+  /** Short notes after the label, such as how many threads wait on the user. */
+  notes?: ReactNode;
   className?: string;
   dragging?: boolean;
   isDropTarget?: boolean;
@@ -133,19 +140,23 @@ export function SidebarSectionHeader(props: {
   const shelf =
     props.marker === "attention-header"
       ? "attention"
-      : props.marker === "working-header"
-        ? "working"
-        : props.marker === "snoozed-header"
-          ? "snoozed"
-          : "settled";
+      : props.marker === "owner-header"
+        ? "owner"
+        : props.marker === "working-header"
+          ? "working"
+          : props.marker === "snoozed-header"
+            ? "snoozed"
+            : "settled";
   const restingTone =
     shelf === "attention"
       ? "attention"
-      : shelf === "working"
-        ? "working"
-        : shelf === "snoozed"
-          ? "snoozed"
-          : "muted";
+      : shelf === "owner"
+        ? "owner"
+        : shelf === "working"
+          ? "working"
+          : shelf === "snoozed"
+            ? "snoozed"
+            : "muted";
   return (
     <SortableSidebarMarker
       marker={props.marker}
@@ -161,7 +172,9 @@ export function SidebarSectionHeader(props: {
         data-testid={`sidebar-${shelf}-shelf-toggle`}
         accessory={<span className="font-normal tabular-nums">{props.count}</span>}
       >
+        {/* Notes follow the label inside its truncation, so a narrow sidebar clips them first. */}
         {props.label}
+        {props.notes}
       </CollapsibleSectionHeader>
     </SortableSidebarMarker>
   );

@@ -7729,6 +7729,9 @@
   "1c8202dc72ed807c": "Épinglés",
   "8b3ee7b50779e776": "Recent",
   "7b65a08d1da25494": "À traiter",
+  "8dd2d06490cc11e0": "Responsables",
+  "6e273cbecdaed47a": [["count"], " vous attendent"],
+  "4b8605d425f2aa5a": ["Plus de ", ["limit"]],
   "abfca5724188e907": "En cours",
   "738ac7479292dfc6": "Reportés",
   "663f4b255cfd45d7": "Clos",
@@ -21086,6 +21089,8 @@
       }
     ]
   ],
+  "93d802ce790d4044": "Point en retard",
+  "8a7201b1460eee57": ["Prochain point ", ["time"]],
   "5b43574dce682f85": "Une erreur s’est produite",
   "f923e3ed6cf7fd31": "Reporter le fil",
   "9440a93941cd8f94": "Configuration",
