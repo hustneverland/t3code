@@ -39,7 +39,7 @@ jobs:
     env:
       APP_VARIANT: production
       T3CODE_ANDROID_PACKAGE: io.github.hustneverland.t3code
-      T3CODE_ANDROID_VERSION_CODE: "7"
+      T3CODE_ANDROID_VERSION_CODE: "8"
       T3CODE_MOBILE_VERSION: "2.4.0"
       T3CODE_MOBILE_APP_NAME: 星野
       T3CODE_MOBILE_ICON_PRESET: xingye
