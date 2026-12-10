@@ -552,6 +552,49 @@ describe("sidebar drag projection", () => {
     expect(result.get("w")).toEqual(stationary);
   });
 
+  it("keeps Needs attention, Owners, and Working at the top while previewing an inbox drop", () => {
+    const items = [
+      marker("attention-header"),
+      thread("n", "attention"),
+      marker("owner-header"),
+      thread("o1", "owner"),
+      thread("o2", "owner"),
+      marker("working-header"),
+      thread("w", "working"),
+      pinnedHeader,
+      thread("p", "pinned"),
+      divider,
+      thread("a1", "active"),
+      thread("a2", "active"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const result = preview(
+      { items, settledOrder: [], settledExpanded: false, activeOrder: ["a1", "a2", "p"] },
+      "p",
+      "a1",
+    );
+    expect(result.get("a2")?.y).toBe(-83);
+    for (const key of [
+      sidebarMarkerId("attention-header"),
+      "n",
+      sidebarMarkerId("owner-header"),
+      "o1",
+      "o2",
+      sidebarMarkerId("working-header"),
+      "w",
+    ]) {
+      expect(result.get(key)).toEqual(stationary);
+    }
+    // Dragging an owner row projects nothing: the shelf is not sortable.
+    const ownerDrag = preview(
+      { items, settledOrder: [], settledExpanded: false, activeOrder: ["a1", "a2"] },
+      "o2",
+      "o1",
+    );
+    for (const transform of ownerDrag.values()) expect(transform).toEqual(stationary);
+  });
+
   it("keeps Needs attention and Working at the top while previewing an inbox drop", () => {
     const items = [
       marker("attention-header"),

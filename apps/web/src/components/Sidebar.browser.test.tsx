@@ -298,6 +298,100 @@ it("shows Needs attention, Working, Pinned, and Recent section headers in Chines
   ).toBe(true);
 });
 
+it("lists owner threads on their own shelf below Needs attention, in Chinese", async () => {
+  const local = project("local-project");
+  const fixture = (id: string, title: string, overrides: object = {}) =>
+    makeThreadFixture({
+      id: ThreadId.make(id),
+      projectId: local.id,
+      environmentId: local.environmentId,
+      title,
+      runtime: null,
+      ...overrides,
+    });
+  vi.mocked(useProjects).mockReturnValue([local]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    fixture("attention-thread", "Unread done task", {
+      lastVisitedAt: "2026-06-01T11:00:00.000Z",
+      latestRun: {
+        runId: RunId.make("run-done"),
+        status: "completed",
+        requestedAt: "2026-06-01T11:30:00.000Z",
+        startedAt: "2026-06-01T11:30:00.000Z",
+        completedAt: "2026-06-01T12:00:00.000Z",
+        assistantMessageId: null,
+      },
+    }),
+    fixture("working-thread", "Working task", {
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        providerInstanceId: "codex" as never,
+        providerName: "Codex",
+        lastError: null,
+        updatedAt: "2026-06-01T12:00:00.000Z",
+      },
+    }),
+    fixture("pinned-thread", "Pinned task", { pinnedAt: "2026-06-01T12:00:00.000Z" }),
+    fixture("owner-idle", "【负责人】周报汇总", {
+      latestUserMessageAt: "2026-06-01T10:00:00.000Z",
+    }),
+    fixture("owner-approval", "  【负责人·盯群】企微群值守", { hasPendingApprovals: true }),
+    fixture("owner-overdue", "【负责人】发版跟进", {
+      snoozedAt: "2026-06-01T09:00:00.000Z",
+      snoozedUntil: "2026-06-01T11:00:00.000Z",
+    }),
+    fixture("owner-snoozed", "【负责人·AI】评审团", {
+      latestUserMessageAt: "2026-06-01T08:00:00.000Z",
+      snoozedAt: "2026-06-01T09:00:00.000Z",
+      snoozedUntil: "2099-01-01T09:00:00.000Z",
+    }),
+    fixture("owner-pinned", "【负责人：财务】月结", { pinnedAt: "2026-06-01T12:00:00.000Z" }),
+    fixture("not-owner", "和负责人确认排期"),
+  ]);
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+    { locale: "zh" },
+  );
+
+  const attentionHeader = screen.getByTestId("sidebar-attention-header");
+  const ownerHeader = screen.getByTestId("sidebar-owner-header");
+  const workingHeader = screen.getByTestId("sidebar-working-header");
+  const pinnedHeader = screen.getByTestId("sidebar-pinned-header");
+  await expect.element(ownerHeader).toHaveTextContent("负责人 · 1 个等你 · 超过 3 个5");
+  await expect.element(attentionHeader).toHaveTextContent("待处理1");
+
+  const follows = (first: Element, second: Element) =>
+    Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(follows(attentionHeader.element(), ownerHeader.element())).toBe(true);
+  expect(follows(ownerHeader.element(), workingHeader.element())).toBe(true);
+  expect(follows(workingHeader.element(), pinnedHeader.element())).toBe(true);
+
+  // Waiting on the user, then the missed check-in, then newest activity.
+  const ownerRows = [...document.querySelectorAll('[data-sidebar-parent="shelf:owner"]')];
+  expect(ownerRows.map((row) => row.getAttribute("data-sidebar-row"))).toEqual(
+    ["owner-approval", "owner-overdue", "owner-idle", "owner-snoozed", "owner-pinned"].map(
+      (id) => `${local.environmentId}:${id}`,
+    ),
+  );
+  expect(ownerRows[0]?.textContent).toContain("盯群");
+  expect(ownerRows[0]?.textContent).toContain("企微群值守");
+  expect(ownerRows[0]?.textContent).not.toContain("【负责人");
+  expect(ownerRows[1]?.textContent).toContain("已过回执时间");
+  expect(ownerRows[3]?.textContent).toContain("AI");
+  expect(ownerRows[3]?.textContent).toContain("下次回执");
+  expect(ownerRows[4]?.textContent).toContain("财务");
+  // Owners show only on their shelf: no snoozed or pinned copy, and look-alike titles stay out.
+  expect(document.querySelector('[data-testid="sidebar-snoozed-header"]')).toBeNull();
+  expect(follows(ownerRows[4]!, pinnedHeader.element())).toBe(true);
+  await expect.element(screen.getByText("和负责人确认排期")).toBeVisible();
+  expect(ownerRows.some((row) => row.textContent?.includes("和负责人确认排期") === true)).toBe(
+    false,
+  );
+});
+
 // regression: #41549 a grouped project's folder New thread went to the primary copy
 describe("sidebar project folder new thread", () => {
   it("starts in the copy of the viewed thread, as the new-thread shortcut does", async () => {

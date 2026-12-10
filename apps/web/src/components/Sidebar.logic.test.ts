@@ -1294,6 +1294,53 @@ describe("Working shelf (beta)", () => {
       });
     });
 
+    it("never drops into or reorders the Owners shelf below Attention", () => {
+      const ownersOnTop: readonly SidebarListItem[] = [
+        marker("attention-header"),
+        row("n1", "attention"),
+        marker("owner-header"),
+        row("o1", "owner"),
+        row("o2", "owner"),
+        ...items.slice(5, 7),
+        ...items.slice(0, 5),
+        ...items.slice(7),
+      ];
+      expect(
+        resolveSidebarDropTarget(ownersOnTop, "a1", sidebarMarkerId("owner-header")),
+      ).toBeNull();
+      expect(resolveSidebarDropTarget(ownersOnTop, "a1", "o1")).toBeNull();
+      expect(resolveSidebarDropTarget(ownersOnTop, "o2", "o1")).toBeNull();
+      expect(resolveSidebarDropVerb("active", "owner")).toBeNull();
+      expect(resolveSidebarDropTarget(ownersOnTop, "a1", sidebarMarkerId("pinned-header"))).toEqual(
+        {
+          section: "pinned",
+          pinnedOrder: ["a1", "p1"],
+          activeOrder: ["a2"],
+        },
+      );
+      expect(resolveSidebarDropTarget(ownersOnTop, "p1", "a2")).toEqual({
+        section: "active",
+        pinnedOrder: [],
+        activeOrder: ["a1", "a2", "p1"],
+      });
+
+      const ownersFirst = ownersOnTop.slice(2);
+      expect(
+        resolveSidebarDropTarget(ownersFirst, "a1", sidebarMarkerId("owner-header")),
+      ).toBeNull();
+      expect(
+        planSidebarThreadDrop({
+          activeKey: "o1",
+          activeSection: "owner",
+          target: resolveSidebarDropTarget(ownersFirst, "o1", "p1")!,
+          pinnedOrder: ["p1"],
+          pinnedKeysById: new Map([["p1", "m"]]),
+          activeOrder: ["a1", "a2"],
+          activeKeysById: new Map(),
+        }),
+      ).toEqual({ kind: "none" });
+    });
+
     it.each([
       ["pinned", "p1"],
       ["active", "a2"],

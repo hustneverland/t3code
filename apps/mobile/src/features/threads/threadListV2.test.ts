@@ -2277,3 +2277,181 @@ describe("queued messages keep a settled thread active", () => {
     expect(layout.settledCount).toBe(1);
   });
 });
+
+describe("Owner shelf", () => {
+  const running = {
+    status: "running" as const,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: NOW,
+  };
+  const owner = (id: string, title: string, input: Partial<EnvironmentThreadShell> = {}) =>
+    makeThread({ id: ThreadId.make(id), title, createdAt: "2026-06-01T00:00:00.000Z", ...input });
+  const threads = [
+    owner("owner-idle", "【负责人】周报汇总", { latestUserMessageAt: "2026-06-01T10:00:00.000Z" }),
+    owner("owner-approval", "  【负责人·盯群】企微群值守", { hasPendingApprovals: true }),
+    owner("owner-overdue", "【负责人】发版跟进", {
+      snoozedAt: "2026-06-01T09:00:00.000Z",
+      snoozedUntil: "2026-06-01T11:00:00.000Z",
+    }),
+    owner("owner-snoozed", "【负责人·AI】评审团", {
+      latestUserMessageAt: "2026-06-01T08:00:00.000Z",
+      snoozedAt: "2026-06-01T09:00:00.000Z",
+      snoozedUntil: "2026-06-03T09:00:00.000Z",
+    }),
+    owner("owner-working", "【负责人-新类型】迁移", {
+      runtime: running,
+      latestRun: {
+        runId: RunId.make("run-working"),
+        status: "running",
+        requestedAt: "2026-06-01T07:00:00.000Z",
+        startedAt: "2026-06-01T07:00:00.000Z",
+        completedAt: null,
+        assistantMessageId: null,
+      },
+    }),
+    owner("owner-pinned", "【负责人：财务】月结", { pinnedAt: "2026-06-01T00:00:00.000Z" }),
+    owner("owner-settled", "【负责人】已收口", { settledOverride: "settled" }),
+    owner("not-owner", "和负责人确认排期"),
+    owner("plain-working", "plain-working", { runtime: running }),
+    owner("plain-approval", "plain-approval", { hasPendingApprovals: true }),
+  ];
+  const build = (input: Partial<Parameters<typeof buildThreadListV2Items>[0]> = {}) =>
+    buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfExpanded: true,
+      ...input,
+    });
+  const tokens = (layout: ReturnType<typeof buildThreadListV2Items>, ownerExpanded = true) =>
+    buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      attentionCount: layout.attentionCount,
+      attentionVisibleCount: layout.attentionVisibleCount,
+      attentionShelfHeaderIndex: layout.attentionShelfHeaderIndex,
+      ownerCount: layout.ownerCount,
+      ownerVisibleCount: layout.ownerVisibleCount,
+      ownerShelfExpanded: ownerExpanded,
+      ownerShelfHeaderIndex: layout.ownerShelfHeaderIndex,
+      ownerAwaitingCount: layout.ownerAwaitingCount,
+      ownerOverLimit: layout.ownerOverLimit,
+      workingCount: layout.workingCount,
+      workingVisibleCount: layout.workingVisibleCount,
+      workingShelfExpanded: true,
+      workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+      pinnedHeaderIndex: layout.pinnedHeaderIndex,
+      activeHeaderIndex: layout.activeHeaderIndex,
+      snoozedCount: layout.snoozedCount,
+      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+      settledCount: layout.settledCount,
+      settledShelfExpanded: true,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+      snoozeLabelNow: NOW,
+    });
+
+  it("lists owners once, below Needs attention and above Working, Pinned, and Recent", () => {
+    const layout = build();
+    const list = tokens(layout).map((item) =>
+      item.type === "v2-thread" ? item.item.thread.id : item.type,
+    );
+    expect(list).toEqual([
+      "v2-attention-shelf",
+      "plain-approval",
+      "v2-owner-shelf",
+      "owner-approval",
+      "owner-overdue",
+      "owner-working",
+      "owner-idle",
+      "owner-snoozed",
+      "owner-pinned",
+      "v2-working-shelf",
+      "plain-working",
+      "v2-active-divider",
+      "not-owner",
+      "v2-settled-shelf",
+      "owner-settled",
+    ]);
+    expect(layout.ownerCount).toBe(6);
+    expect(layout.ownerAwaitingCount).toBe(1);
+    expect(layout.ownerOverLimit).toBe(true);
+    expect(layout.snoozedCount).toBe(0);
+  });
+
+  it("emits the header summary and resolved owner row text", () => {
+    const items = tokens(build());
+    const header = items.find((item) => item.type === "v2-owner-shelf");
+    expect(header).toEqual({
+      type: "v2-owner-shelf",
+      key: "v2-owner-shelf",
+      count: 6,
+      awaitingCount: 1,
+      overLimit: true,
+      expanded: true,
+      disabled: false,
+    });
+    const ownerRow = (id: string) => {
+      const item = items.find(
+        (candidate) => candidate.type === "v2-thread" && candidate.item.thread.id === id,
+      );
+      return item?.type === "v2-thread" ? item.owner : undefined;
+    };
+    expect(ownerRow("owner-approval")).toMatchObject({
+      name: "企微群值守",
+      kind: "盯群",
+      receiptLabel: null,
+      receiptOverdue: false,
+    });
+    expect(ownerRow("owner-working")?.kind).toBe("新类型");
+    expect(ownerRow("owner-pinned")?.kind).toBe("财务");
+    expect(ownerRow("owner-idle")).toMatchObject({ name: "周报汇总", kind: null });
+    expect(ownerRow("owner-overdue")).toMatchObject({
+      receiptLabel: "Check-in overdue",
+      receiptOverdue: true,
+    });
+    expect(ownerRow("owner-snoozed")?.receiptLabel).toMatch(/^Next check-in /);
+    expect(ownerRow("owner-snoozed")?.receiptOverdue).toBe(false);
+    expect(ownerRow("not-owner")).toBeNull();
+    expect(ownerRow("owner-settled")).toBeNull();
+  });
+
+  it("collapses to the selected owner and keeps the header count", () => {
+    const layout = build({
+      ownerShelfExpanded: false,
+      selectedThreadKey: `${environmentId}:owner-idle`,
+    });
+    expect(layout.ownerCount).toBe(6);
+    expect(layout.ownerVisibleCount).toBe(1);
+    const list = tokens(layout, false).map((item) =>
+      item.type === "v2-thread" ? item.item.thread.id : item.type,
+    );
+    expect(list.slice(2, 4)).toEqual(["v2-owner-shelf", "owner-idle"]);
+    expect(list).not.toContain("owner-approval");
+  });
+
+  it("drops the shelf when no owner remains, and recompares rows by owner text", () => {
+    const layout = build({ threads: threads.filter((thread) => !thread.title.includes("【")) });
+    expect(layout.ownerCount).toBe(0);
+    expect(layout.ownerShelfHeaderIndex).toBeNull();
+    expect(tokens(layout).some((item) => item.type === "v2-owner-shelf")).toBe(false);
+
+    const items = tokens(build());
+    const row = items.find(
+      (item) => item.type === "v2-thread" && item.item.thread.id === "owner-overdue",
+    )!;
+    expect(row.type === "v2-thread" && threadListV2ListItemsAreEqual(row, { ...row })).toBe(true);
+    if (row.type === "v2-thread" && row.owner) {
+      expect(
+        threadListV2ListItemsAreEqual(row, {
+          ...row,
+          owner: { ...row.owner, receiptOverdue: false },
+        }),
+      ).toBe(false);
+    }
+  });
+});
