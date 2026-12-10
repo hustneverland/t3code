@@ -21055,6 +21055,7 @@
   "8a7201b1460eee57": ["Nächste Rückmeldung ", ["time"]],
   "5b43574dce682f85": "Fehler aufgetreten",
   "f923e3ed6cf7fd31": "Thread zurückstellen",
+  "164bbd9b9664fea8": "Ohne Titel",
   "9440a93941cd8f94": "Wird eingerichtet",
   "9d97a7f9e1151ede": "Ziel",
   "a64bf8a49e0b84ca": "Arbeitet",
@@ -21066,6 +21067,7 @@
   "f2c2d92538d121a6": "Fehlgeschlagen",
   "615d2fdc0a93bb24": "Aufgeweckt",
   "3289313a9cc92802": "Fertig",
+  "99397759241e0b85": "Untätig",
   "915c92ecde05b381": "Ausstehend",
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [

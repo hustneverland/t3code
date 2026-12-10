@@ -20884,6 +20884,7 @@
   "8a7201b1460eee57": ["Nästa avstämning ", ["time"]],
   "5b43574dce682f85": "Ett fel uppstod",
   "f923e3ed6cf7fd31": "Snooza tråd",
+  "164bbd9b9664fea8": "Namnlös",
   "9440a93941cd8f94": "Konfigurerar",
   "9d97a7f9e1151ede": "Mål",
   "a64bf8a49e0b84ca": "Arbetar",
@@ -20895,6 +20896,7 @@
   "f2c2d92538d121a6": "Misslyckades",
   "615d2fdc0a93bb24": "Väckt",
   "3289313a9cc92802": "Klar",
+  "99397759241e0b85": "Inaktiv",
   "915c92ecde05b381": "Väntar",
   "231c9f85d96ddef0": ["Ärende ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [

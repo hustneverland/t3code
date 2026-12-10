@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   isOwnerThread,
   OWNER_RECEIPT_GRACE_MS,
+  ownerReceiptDueAt,
   parseOwnerTitle,
   resolveOwnerReceipt,
   resolveOwnerThreadState,
@@ -88,9 +89,11 @@ describe("parseOwnerTitle", () => {
     expect(parseOwnerTitle("【负责人·】空类型")).toEqual({ name: "空类型", kind: null });
   });
 
-  it("ignores leading whitespace and keeps the full title when only the prefix exists", () => {
+  it("ignores leading whitespace and leaves the name empty when only the prefix exists", () => {
     expect(parseOwnerTitle("  \n【负责人】 发版 ")).toEqual({ name: "发版", kind: null });
-    expect(parseOwnerTitle("【负责人·盯群】")).toEqual({ name: "【负责人·盯群】", kind: "盯群" });
+    // Clients show "Untitled" for an empty name rather than repeating the prefix beside its kind.
+    expect(parseOwnerTitle("【负责人·盯群】")).toEqual({ name: "", kind: "盯群" });
+    expect(parseOwnerTitle("【负责人】  ")).toEqual({ name: "", kind: null });
   });
 
   it("rejects titles that only mention 负责人 elsewhere or do not close the prefix", () => {
@@ -140,10 +143,30 @@ describe("resolveOwnerReceipt", () => {
     });
     expect(resolveOwnerReceipt(missed, { now: NOW })).toEqual({ at: wake, overdue: true });
     expect(OWNER_RECEIPT_GRACE_MS).toBe(2 * 60 * 1_000);
-    expect(resolveOwnerReceipt(missed, { now: "2026-06-01T11:01:59.000Z" })).toEqual({
+    // Once the wake passes it is no longer a "next" check-in; inside the grace nothing shows.
+    expect(resolveOwnerReceipt(missed, { now: wake })).toBeNull();
+    expect(resolveOwnerReceipt(missed, { now: "2026-06-01T11:01:59.000Z" })).toBeNull();
+    expect(resolveOwnerReceipt(missed, { now: "2026-06-01T11:02:00.000Z" })).toEqual({
       at: wake,
-      overdue: false,
+      overdue: true,
     });
+    expect(ownerReceiptDueAt(missed)).toBe("2026-06-01T11:02:00.000Z");
+    expect(ownerReceiptDueAt(owner("b"))).toBeNull();
+    expect(ownerReceiptDueAt(owner("c", { snoozedUntil: INDEFINITE_SNOOZE_UNTIL }))).toBeNull();
+  });
+
+  it("never reports a missed check-in while the thread is still working", () => {
+    const wake = "2026-06-01T11:00:00.000Z";
+    const earlierRun = run({
+      requestedAt: "2026-06-01T09:00:00.000Z",
+      completedAt: "2026-06-01T09:30:00.000Z",
+    });
+    // A task on a linked environment keeps the parent working after its own run ended.
+    const remote = owner("a", { snoozedUntil: wake, latestRun: earlierRun, remoteWorking: true });
+    expect(resolveOwnerReceipt(remote, { now: NOW })).toBeNull();
+    expect(resolveOwnerThreadState(remote, { now: NOW })).toBe("working");
+    const tracked = owner("b", { snoozedUntil: wake, latestRun: earlierRun });
+    expect(resolveOwnerReceipt(tracked, { now: NOW, isWorking: () => true })).toBeNull();
   });
 
   it("clears the check-in once a run or message lands after the wake", () => {
@@ -176,7 +199,7 @@ describe("resolveOwnerReceipt", () => {
 });
 
 describe("resolveOwnerThreadState", () => {
-  it("treats approvals, questions, and unread completions as waiting on the user", () => {
+  it("counts only approvals and questions as waiting on the user", () => {
     expect(resolveOwnerThreadState(owner("a", { hasPendingApprovals: true }), { now: NOW })).toBe(
       "awaiting",
     );
@@ -187,12 +210,13 @@ describe("resolveOwnerThreadState", () => {
       requestedAt: "2026-06-01T10:00:00.000Z",
       completedAt: "2026-06-01T11:00:00.000Z",
     });
+    // An unread, ordinary completion asks nothing of the user.
     expect(
       resolveOwnerThreadState(
         owner("a", { latestRun: done, lastVisitedAt: "2026-06-01T10:30:00.000Z" }),
         { now: NOW },
       ),
-    ).toBe("awaiting");
+    ).toBe("idle");
     expect(
       resolveOwnerThreadState(
         owner("a", { latestRun: done, lastVisitedAt: "2026-06-01T11:30:00.000Z" }),
@@ -236,12 +260,22 @@ describe("sortOwnerThreads", () => {
     });
     const overdue = owner("overdue", { snoozedUntil: "2026-06-01T11:00:00.000Z" });
     const awaiting = owner("awaiting", { hasPendingApprovals: true });
-    const sorted = sortOwnerThreads([idleOld, working, idleNew, overdue, awaiting], { now: NOW });
+    const unreadDone = owner("unread-done", {
+      lastVisitedAt: "2026-06-01T08:30:00.000Z",
+      latestRun: run({
+        requestedAt: "2026-06-01T09:00:00.000Z",
+        completedAt: "2026-06-01T09:30:00.000Z",
+      }),
+    });
+    const sorted = sortOwnerThreads([idleOld, working, unreadDone, idleNew, overdue, awaiting], {
+      now: NOW,
+    });
     expect(sorted.map((thread) => thread.id)).toEqual([
       "awaiting",
       "overdue",
       "working",
       "idle-new",
+      "unread-done",
       "idle-old",
     ]);
   });
@@ -250,7 +284,13 @@ describe("sortOwnerThreads", () => {
     const threads = [
       owner("a", { hasPendingApprovals: true }),
       owner("b", { hasPendingUserInput: true }),
-      owner("c"),
+      owner("c", {
+        lastVisitedAt: "2026-06-01T08:30:00.000Z",
+        latestRun: run({
+          requestedAt: "2026-06-01T09:00:00.000Z",
+          completedAt: "2026-06-01T09:30:00.000Z",
+        }),
+      }),
     ];
     expect(summarizeOwnerThreads(threads, { now: NOW })).toEqual({
       total: 3,

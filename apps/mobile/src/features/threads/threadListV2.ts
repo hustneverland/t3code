@@ -32,6 +32,8 @@ import {
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
+  isOwnerThread,
+  ownerReceiptDueAt,
   parseOwnerTitle,
   resolveOwnerReceipt,
   sortOwnerThreads,
@@ -255,23 +257,40 @@ export function resolveThreadListV2SnoozeGateExpiryMs(
   return messageAtMs + QUEUED_TURN_START_GRACE_MS;
 }
 
-/** The earliest `snoozedUntil` strictly after `nowMs`, in epoch ms. */
+type ThreadListClockInput = {
+  readonly snoozedUntil?: string | null;
+  readonly title?: string;
+};
+
+/** Moments the list changes on its own: snooze wakes, and the moment an owner's check-in is missed. */
+function threadListDeadlines(thread: ThreadListClockInput): number[] {
+  if (thread.snoozedUntil == null) return [];
+  const wakeAtMs = Date.parse(thread.snoozedUntil);
+  if (!Number.isFinite(wakeAtMs)) return [];
+  const dueAt =
+    thread.title !== undefined && parseOwnerTitle(thread.title) !== null
+      ? ownerReceiptDueAt(thread)
+      : null;
+  return dueAt === null ? [wakeAtMs] : [wakeAtMs, Date.parse(dueAt)];
+}
+
+/** The earliest list deadline strictly after `nowMs`, in epoch ms. */
 export function nextSnoozeWakeAfter(
-  threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>,
+  threads: ReadonlyArray<ThreadListClockInput>,
   nowMs: number,
 ): number | null {
   let next: number | null = null;
   for (const thread of threads) {
-    if (thread.snoozedUntil == null) continue;
-    const wakeAtMs = Date.parse(thread.snoozedUntil);
-    if (wakeAtMs > nowMs && (next === null || wakeAtMs < next)) next = wakeAtMs;
+    for (const deadline of threadListDeadlines(thread)) {
+      if (deadline > nowMs && (next === null || deadline < next)) next = deadline;
+    }
   }
   return next;
 }
 
 // Outside search, the clock only changes list membership/order at snooze deadlines.
 export function threadListV2LayoutTime(input: {
-  readonly threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>;
+  readonly threads: ReadonlyArray<ThreadListClockInput>;
   readonly now: string;
   readonly searchQuery: string;
 }) {
@@ -281,11 +300,10 @@ export function threadListV2LayoutTime(input: {
   let previousWakeAt: number | undefined;
   let nextWakeAt: number | undefined;
   for (const thread of input.threads) {
-    if (thread.snoozedUntil == null) continue;
-    const wakeAt = Date.parse(thread.snoozedUntil);
-    if (!Number.isFinite(wakeAt)) continue;
-    if (wakeAt <= nowMs) previousWakeAt = Math.max(previousWakeAt ?? wakeAt, wakeAt);
-    else nextWakeAt = Math.min(nextWakeAt ?? wakeAt, wakeAt);
+    for (const wakeAt of threadListDeadlines(thread)) {
+      if (wakeAt <= nowMs) previousWakeAt = Math.max(previousWakeAt ?? wakeAt, wakeAt);
+      else nextWakeAt = Math.min(nextWakeAt ?? wakeAt, wakeAt);
+    }
   }
   return new Date(previousWakeAt ?? (nextWakeAt === undefined ? 0 : nextWakeAt - 1)).toISOString();
 }
@@ -467,6 +485,8 @@ export function getThreadListV2OrderedSection(input: {
     ) {
       return false;
     }
+    // Owners list on their own shelf, so pinned and active moves step over them.
+    if (isOwnerThread(thread)) return false;
     return (thread.pinnedAt != null) === (input.section === "pinned");
   });
   const ordered =
@@ -722,17 +742,35 @@ function ownerRowsAreEqual(
   );
 }
 
+/** An owner row shows Idle when nothing else claims its status slot. */
+export function threadListV2ShowsIdleOwnerStatus(input: {
+  readonly owner: boolean;
+  readonly status: ThreadListV2Status;
+  readonly unread: boolean;
+  readonly woke: boolean;
+}): boolean {
+  return input.owner && input.status === "ready" && !input.unread && !input.woke;
+}
+
+/**
+ * `clock` is the time the list sorted owners by, so a missed check-in reads red exactly when
+ * it moves up; `now` dates the relative labels.
+ */
 export function resolveThreadListV2OwnerRow(
   thread: EnvironmentThreadShell,
   now: string,
   resolve: MessageResolver,
+  clock: string = now,
 ): ThreadListV2OwnerRow | null {
   const title = parseOwnerTitle(thread.title);
   if (title === null) return null;
   const nowMs = Date.parse(now);
-  const receipt = resolveOwnerReceipt(thread, { now });
+  const receipt = resolveOwnerReceipt(thread, { now: clock });
   return {
-    name: title.name,
+    name:
+      title.name.length > 0
+        ? title.name
+        : resolve(msg({ context: "an owner thread whose title is only its prefix" })`Untitled`),
     kind: title.kind,
     activityLabel: relativeTime(
       resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
@@ -785,6 +823,8 @@ export function buildThreadListV2ListItems(input: {
   readonly ownerShelfHeaderIndex?: number | null;
   readonly ownerAwaitingCount?: number;
   readonly ownerOverLimit?: boolean;
+  /** The time the layout sorted owners by; check-ins resolve on it. Defaults to `snoozeLabelNow`. */
+  readonly ownerClock?: string;
   readonly workingCount?: number;
   readonly workingVisibleCount?: number;
   readonly workingShelfExpanded?: boolean;
@@ -835,6 +875,7 @@ export function buildThreadListV2ListItems(input: {
               item.thread,
               input.snoozeLabelNow ?? new Date().toISOString(),
               resolve,
+              input.ownerClock,
             )
           : null,
       snoozePresetMinute,
@@ -1116,8 +1157,8 @@ export function buildThreadListV2Items(input: {
       queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
     const settledNow =
       supportsSettlement && thread.settledOverride === "settled" && !hasQueuedMessages;
-    // Owners stay on their shelf while snoozed: the wake is their next check-in.
-    if (!settledNow && parseOwnerTitle(thread.title) !== null) {
+    // The thread's own settled and archived fields decide ownership; snoozed owners stay too.
+    if (isOwnerThread(thread)) {
       owners.push(thread);
       continue;
     }
@@ -1208,11 +1249,7 @@ export function buildThreadListV2Items(input: {
     now,
     observedReturnAt: input.inboxReturnAt,
   });
-  const ownerOptions = {
-    now,
-    isWorking: input.isWorking,
-    observedReturnAt: input.inboxReturnAt,
-  };
+  const ownerOptions = { now, isWorking: input.isWorking };
   const orderedOwners = sortOwnerThreads(owners, ownerOptions);
   const ownerSummary = summarizeOwnerThreads(owners, ownerOptions);
   const orderedActive = workingShelfEnabled
@@ -1290,7 +1327,10 @@ export function buildThreadListV2Items(input: {
     items.push({
       thread,
       variant: "card",
-      snoozed: false,
+      // Menus and swipes offer Wake while the check-in is ahead.
+      snoozed:
+        (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
+        effectiveSnoozed(thread, { now }),
       pinned: thread.pinnedAt != null,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,

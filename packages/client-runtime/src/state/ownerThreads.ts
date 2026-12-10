@@ -1,10 +1,5 @@
 import type { EnvironmentThreadShell } from "./models.ts";
-import {
-  hasUnseenThreadCompletion,
-  isThreadWorking,
-  resolveThreadAttentionRank,
-  type ThreadAttentionInput,
-} from "./threadInbox.ts";
+import { isThreadWorking, type ThreadAttentionInput } from "./threadInbox.ts";
 import { isIndefiniteSnooze } from "./threadSettled.ts";
 import { resolveThreadActivityTimestamp, toSortableTimestamp } from "./threadSort.ts";
 
@@ -15,7 +10,7 @@ import { resolveThreadActivityTimestamp, toSortableTimestamp } from "./threadSor
 const OWNER_TITLE_PATTERN = /^\s*【负责人\s*(?:】|[·・\-:：]\s*([^】]*?)\s*】)\s*/u;
 
 export interface OwnerTitle {
-  /** The title without its leading `【…】` prefix. */
+  /** The title without its leading `【…】` prefix; empty when the title is only the prefix. */
   readonly name: string;
   /** The text between the separator and `】`, or null when the prefix names no kind. */
   readonly kind: string | null;
@@ -25,8 +20,7 @@ export function parseOwnerTitle(title: string): OwnerTitle | null {
   const match = OWNER_TITLE_PATTERN.exec(title);
   if (match === null) return null;
   const kind = match[1] ?? "";
-  const name = title.slice(match[0].length).trim();
-  return { name: name.length > 0 ? name : title.trim(), kind: kind.length > 0 ? kind : null };
+  return { name: title.slice(match[0].length).trim(), kind: kind.length > 0 ? kind : null };
 }
 
 export function isOwnerThread(
@@ -46,29 +40,50 @@ export const OWNER_SHELF_SOFT_LIMIT = 3;
  */
 export const OWNER_RECEIPT_GRACE_MS = 2 * 60 * 1_000;
 
-type OwnerReceiptInput = Pick<EnvironmentThreadShell, "latestRun"> &
-  Partial<Pick<EnvironmentThreadShell, "snoozedUntil" | "latestUserMessageAt">>;
+export type OwnerThreadInput = ThreadAttentionInput &
+  Pick<EnvironmentThreadShell, "id" | "environmentId" | "updatedAt" | "latestUserMessageAt"> &
+  Partial<Pick<EnvironmentThreadShell, "snoozedUntil">>;
+
+export interface OwnerThreadOptions<T> {
+  readonly now: string;
+  /** The caller's working read, such as an inbox tracker that holds a short exit grace. */
+  readonly isWorking?: ((thread: T) => boolean) | undefined;
+}
 
 export interface OwnerReceipt {
   readonly at: string;
   readonly overdue: boolean;
 }
 
-/**
- * The owner's next check-in is its snooze wake. The server keeps `snoozedUntil` after a timed
- * wake and clears it only when someone acts on the thread, so a past wake with no run or
- * message since means the check-in was missed.
- */
-export function resolveOwnerReceipt(
-  thread: OwnerReceiptInput,
-  options: { readonly now: string },
-): OwnerReceipt | null {
+function timedWakeMs(thread: Pick<OwnerThreadInput, "snoozedUntil">): number | null {
   const at = thread.snoozedUntil;
   if (at == null || isIndefiniteSnooze(at)) return null;
-  const wakeMs = toSortableTimestamp(at);
+  return toSortableTimestamp(at);
+}
+
+/** When a check-in that nobody answered turns overdue, so lists can re-render at that moment. */
+export function ownerReceiptDueAt(thread: Pick<OwnerThreadInput, "snoozedUntil">): string | null {
+  const wakeMs = timedWakeMs(thread);
+  // @effect-diagnostics-next-line globalDate:off - Formats a wall-clock deadline for UI clocks.
+  return wakeMs === null ? null : new Date(wakeMs + OWNER_RECEIPT_GRACE_MS).toISOString();
+}
+
+/**
+ * The owner's next check-in is its snooze wake. The server keeps `snoozedUntil` after a timed
+ * wake and clears it only when someone acts on the thread, so a past wake with no run, message,
+ * or ongoing work since means the check-in was missed. A passed wake inside the grace shows
+ * nothing: it is no longer next, and not yet missed.
+ */
+export function resolveOwnerReceipt<T extends OwnerThreadInput>(
+  thread: T,
+  options: OwnerThreadOptions<T>,
+): OwnerReceipt | null {
+  const wakeMs = timedWakeMs(thread);
   const nowMs = toSortableTimestamp(options.now);
-  if (wakeMs === null || nowMs === null) return null;
-  if (wakeMs > nowMs) return { at, overdue: false };
+  if (wakeMs === null || nowMs === null || thread.snoozedUntil == null) return null;
+  if (wakeMs > nowMs) return { at: thread.snoozedUntil, overdue: false };
+  if (nowMs - wakeMs < OWNER_RECEIPT_GRACE_MS) return null;
+  if ((options.isWorking ?? isThreadWorking)(thread)) return null;
   const run = thread.latestRun;
   if (run !== null && run.requestedAt != null && run.completedAt == null) return null;
   const activityAfterWake = [
@@ -80,8 +95,7 @@ export function resolveOwnerReceipt(
     const ms = toSortableTimestamp(candidate ?? undefined);
     return ms !== null && ms >= wakeMs;
   });
-  if (activityAfterWake) return null;
-  return { at, overdue: nowMs - wakeMs > OWNER_RECEIPT_GRACE_MS };
+  return activityAfterWake ? null : { at: thread.snoozedUntil, overdue: true };
 }
 
 /** Shelf order: waiting on the user, missed check-in, working, then everything else. */
@@ -94,26 +108,12 @@ const OWNER_STATE_RANK: Record<OwnerThreadState, number> = {
   idle: 3,
 };
 
-export type OwnerThreadInput = ThreadAttentionInput &
-  OwnerReceiptInput &
-  Pick<EnvironmentThreadShell, "id" | "environmentId" | "updatedAt" | "latestUserMessageAt">;
-
-export interface OwnerThreadOptions<T> {
-  readonly now: string;
-  readonly isWorking?: ((thread: T) => boolean) | undefined;
-  readonly observedReturnAt?: ((thread: T) => number | undefined) | undefined;
-}
-
+/** Waiting on the user means a decision only the user can give: an approval or an answer. */
 export function resolveOwnerThreadState<T extends OwnerThreadInput>(
   thread: T,
   options: OwnerThreadOptions<T>,
 ): OwnerThreadState {
-  if (
-    resolveThreadAttentionRank(thread) === 0 ||
-    hasUnseenThreadCompletion(thread, { observedReturnAt: options.observedReturnAt?.(thread) })
-  ) {
-    return "awaiting";
-  }
+  if (thread.hasPendingApprovals || thread.hasPendingUserInput) return "awaiting";
   if (resolveOwnerReceipt(thread, options)?.overdue === true) return "overdue";
   if ((options.isWorking ?? isThreadWorking)(thread)) return "working";
   return "idle";

@@ -138,15 +138,15 @@ export function createSidebarSortingStrategy(input: {
         }
         continue;
       }
+      // Owner cards carry an extra check-in line, so they never size the regular cards a drop moves.
       if (
         item.section === "attention" ||
-        item.section === "owner" ||
         item.section === "pinned" ||
         item.section === "active" ||
         item.section === "working"
       )
         cardHeight ??= rects[index]?.height;
-      else slimHeight ??= rects[index]?.height;
+      else if (item.section !== "owner") slimHeight ??= rects[index]?.height;
       if (item.key !== active.key) groups[item.section].push(item);
     }
     const scale =

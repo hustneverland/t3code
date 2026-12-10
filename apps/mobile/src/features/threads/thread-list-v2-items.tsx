@@ -92,6 +92,7 @@ import {
   resolveThreadListV2SwipeActions,
   layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
+  threadListV2ShowsIdleOwnerStatus,
   type ThreadListV2OwnerRow,
   type ThreadListV2Status,
 } from "./threadListV2";
@@ -180,6 +181,12 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     className: "text-warning-foreground",
     iconTintClassName: "accent-warning-foreground",
   },
+};
+const IDLE_OWNER_STATUS_LABEL: StatusLabel = {
+  label: msg({ context: "thread status: nothing running or waiting" })`Idle`,
+  icon: "moon",
+  className: "text-foreground-muted",
+  iconTintClassName: "accent-foreground-muted",
 };
 const DONE_STATUS_LABEL: StatusLabel = {
   label: msg({ context: "thread status, turn finished" })`Done`,
@@ -1149,10 +1156,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     status === "failed" ||
     status === "limited" ||
     showsWoke;
-  const statusEntry = threadRowStatusLabel(status, {
-    goalActive: thread.goal?.status === "active",
-    unread: isUnread,
-  });
+  const statusEntry =
+    threadRowStatusLabel(status, {
+      goalActive: thread.goal?.status === "active",
+      unread: isUnread,
+    }) ??
+    (threadListV2ShowsIdleOwnerStatus({
+      owner: props.owner != null,
+      status,
+      unread: isUnread,
+      woke: showsWoke,
+    })
+      ? IDLE_OWNER_STATUS_LABEL
+      : undefined);
   const statusLabel = statusEntry && {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),

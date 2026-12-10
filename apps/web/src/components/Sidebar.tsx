@@ -203,7 +203,6 @@ import {
   isThreadNeedsAttention,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
-  parseOwnerTitle,
   planSidebarThreadDrop,
   reduceSidebarProjectScopeMenuState,
   resolveAdjacentThreadId,
@@ -224,6 +223,8 @@ import {
   sortOwnerThreads,
   sortPinnedThreadsForSidebar,
   OWNER_SHELF_SOFT_LIMIT,
+  isOwnerThread,
+  resolveOwnerReceipt,
   sortThreadsForSidebar,
   summarizeOwnerThreads,
   sortWorkingThreadsBySend,
@@ -371,6 +372,12 @@ const ATTENTION_SHELF_EXPANDED_KEY = "t3code:sidebar:attention-expanded";
 const OWNER_SHELF_EXPANDED_KEY = "t3code:sidebar:owner-expanded";
 
 const inboxReturns = createInboxReturnTracker();
+// The shelf's order reads the same tracker, so a row's check-in agrees with where it sits.
+const isOwnerShelfWorking = inboxReturns.isWorking;
+
+function ownerReceiptProps(receipt: { readonly at: string; readonly overdue: boolean } | null) {
+  return { ownerReceiptAt: receipt?.at ?? null, ownerReceiptOverdue: receipt?.overdue === true };
+}
 
 type SidebarOptimisticDrop = {
   readonly key: string;
@@ -700,7 +707,10 @@ function useSidebarThreads(input: {
     orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
-    snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
+    snoozedThreadKeys: new Set([
+      ...snoozedThreads.map(threadShellKey),
+      ...partition.snoozedOwnerKeys,
+    ]),
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
     activeKeys: activeThreads.map(threadShellKey),
@@ -731,8 +741,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const visible = filterSidebarV2VisibleThreads(threads, scopedProjectKeys, delegatedUnderParent);
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   const attention: EnvironmentThreadShell[] = [];
-  // Keyed by the copy carrying this device's visit time, which owner state reads.
-  const owners = new Map<EnvironmentThreadShell, EnvironmentThreadShell>();
+  const owners: EnvironmentThreadShell[] = [];
+  // Owners stay on their shelf while snoozed, but menus, sweeps, and navigation still treat them as snoozed.
+  const snoozedOwnerKeys = new Set<string>();
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
   const working: EnvironmentThreadShell[] = [];
@@ -770,8 +781,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       const dropped = optimisticDrop.clearsSnooze
         ? projected
         : { ...projected, snoozedAt: thread.snoozedAt, snoozedUntil: thread.snoozedUntil };
-      if (optimisticDrop.section !== "settled" && parseOwnerTitle(dropped.title) !== null) {
-        owners.set(withLastVisitedAt(dropped, threadKey), dropped);
+      if (isOwnerThread(dropped)) {
+        owners.push(dropped);
         continue;
       }
       (optimisticDrop.section === "pinned"
@@ -781,15 +792,17 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
           : inbox(projected, true)
       ).push(dropped);
     } else {
-      const settledNow = configLoaded && thread.settledOverride === "settled";
-      // Owners stay on their shelf while snoozed: the wake is their next check-in.
-      if (!settledNow && parseOwnerTitle(thread.title) !== null) {
-        owners.set(withLastVisitedAt(thread, threadKey), thread);
+      // The thread's own settled and archived fields decide ownership, whether or not its config loaded.
+      if (isOwnerThread(thread)) {
+        owners.push(thread);
+        if (configLoaded && effectiveSnoozed(thread, { now: preciseNow })) {
+          snoozedOwnerKeys.add(threadKey);
+        }
         continue;
       }
       const section = resolveSidebarThreadSection({
         snoozed: configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
-        settled: settledNow,
+        settled: configLoaded && thread.settledOverride === "settled",
         pinned: thread.pinnedAt != null,
       });
       if (section === "snoozed") {
@@ -817,12 +830,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     now: preciseNow,
     observedReturnAt: inboxObservation.returnedAt,
   });
-  const ownerOptions = {
-    now: preciseNow,
-    isWorking: inboxObservation.isWorking,
-    observedReturnAt: inboxObservation.returnedAt,
-  };
-  const ownerViews = [...owners.keys()];
+  const ownerOptions = { now: preciseNow, isWorking: inboxObservation.isWorking };
   const sortedPinned = sortPinnedThreadsForSidebar(pinned);
   const sortedActive = sortActiveBySend
     ? sortWorkingThreadsBySend(active)
@@ -831,8 +839,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       : sortThreadsForSidebar(active);
   return {
     attentionThreads: sortedAttention,
-    ownerThreads: sortOwnerThreads(ownerViews, ownerOptions).map((view) => owners.get(view)!),
-    ownerSummary: summarizeOwnerThreads(ownerViews, ownerOptions),
+    ownerThreads: sortOwnerThreads(owners, ownerOptions),
+    ownerSummary: summarizeOwnerThreads(owners, ownerOptions),
+    snoozedOwnerKeys,
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
         ? sortedPinned
@@ -3820,6 +3829,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           pinningSupported={serverConfigs.has(thread.environmentId)}
                           isPinned={thread.pinnedAt != null}
                           owner={section === "owner"}
+                          {...(section === "owner"
+                            ? ownerReceiptProps(
+                                resolveOwnerReceipt(thread, {
+                                  now: snoozeNow,
+                                  isWorking: isOwnerShelfWorking,
+                                }),
+                              )
+                            : {})}
                           dropVerb={
                             dragState?.activeKey === threadKey
                               ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)

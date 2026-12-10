@@ -595,6 +595,46 @@ describe("sidebar drag projection", () => {
     for (const transform of ownerDrag.values()) expect(transform).toEqual(stationary);
   });
 
+  it("sizes a dragged card from regular cards, not a taller owner card above them", () => {
+    const items = [
+      marker("owner-header"),
+      thread("o", "owner"),
+      pinnedHeader,
+      thread("p", "pinned"),
+      divider,
+      thread("a1", "active"),
+      thread("a2", "active"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const args = layout(items, "a1", "p");
+    // Owner cards carry an extra check-in line, so they render taller than other cards.
+    let top = args.rects[0]!.top;
+    const rects = args.rects.map((rect, index) => {
+      const height =
+        items[index]?.kind === "thread" && items[index].key === "o" ? 100 : rect.height;
+      const next = { ...rect, top, height, bottom: top + height };
+      top += height + 1;
+      return next;
+    });
+    const strategy = createSidebarSortingStrategy({
+      items,
+      settledOrder: [],
+      settledExpanded: false,
+      activeOrder: ["a1", "a2", "p"],
+    });
+    const at = (key: string) =>
+      strategy({
+        ...args,
+        rects,
+        activeNodeRect: rects[args.activeIndex]!,
+        index: items.findIndex((item) => sidebarListItemId(item) === key),
+      });
+    // a1 pins above p, so p moves down by exactly one regular card and its gap.
+    expect(at("p")?.y).toBe(83);
+    expect(at("o")).toEqual(stationary);
+  });
+
   it("keeps Needs attention and Working at the top while previewing an inbox drop", () => {
     const items = [
       marker("attention-header"),

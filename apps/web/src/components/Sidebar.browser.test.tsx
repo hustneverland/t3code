@@ -392,6 +392,107 @@ it("lists owner threads on their own shelf below Needs attention, in Chinese", a
   );
 });
 
+describe("owner shelf follow-ups", () => {
+  const local = project("local-project");
+  const fixture = (id: string, title: string, overrides: object = {}) =>
+    makeThreadFixture({
+      id: ThreadId.make(id),
+      projectId: local.id,
+      environmentId: local.environmentId,
+      title,
+      runtime: null,
+      ...overrides,
+    });
+
+  it("keeps settled owners out, names empty owners, shows idle, and counts only decisions", async () => {
+    vi.mocked(useProjects).mockReturnValue([local]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      fixture("owner-approval", "【负责人】审批中", { hasPendingApprovals: true }),
+      fixture("owner-untitled", "【负责人·财务】", {
+        latestUserMessageAt: "2026-06-01T10:00:00.000Z",
+      }),
+      fixture("owner-unread-done", "【负责人】已完成未读", {
+        lastVisitedAt: "2026-06-01T08:00:00.000Z",
+        latestRun: {
+          runId: RunId.make("run-owner-done"),
+          status: "completed",
+          requestedAt: "2026-06-01T09:00:00.000Z",
+          startedAt: "2026-06-01T09:00:00.000Z",
+          completedAt: "2026-06-01T09:30:00.000Z",
+          assistantMessageId: null,
+        },
+      }),
+      // No environment config has loaded, so the sidebar cannot place it on the Settled shelf yet.
+      fixture("owner-settled", "【负责人】已收口", {
+        settledOverride: "settled",
+        settledAt: "2026-06-01T07:00:00.000Z",
+      }),
+    ]);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { locale: "zh" },
+    );
+
+    await expect
+      .element(screen.getByTestId("sidebar-owner-header"))
+      .toHaveTextContent("负责人 · 1 个等你3");
+    const ownerRows = [...document.querySelectorAll('[data-sidebar-parent="shelf:owner"]')];
+    const rowById = (id: string) =>
+      ownerRows.find(
+        (row) => row.getAttribute("data-sidebar-row") === `${local.environmentId}:${id}`,
+      );
+    expect(rowById("owner-settled")).toBeUndefined();
+    expect(rowById("owner-untitled")?.textContent).toContain("未命名");
+    expect(rowById("owner-untitled")?.textContent).toContain("财务");
+    expect(rowById("owner-untitled")?.textContent).not.toContain("【负责人");
+    expect(rowById("owner-untitled")?.textContent).toContain("空闲");
+    expect(rowById("owner-approval")?.textContent).not.toContain("空闲");
+  });
+
+  it("offers Wake for an owner whose check-in is still ahead", async () => {
+    using stack = new DisposableStack();
+    const snoozed = fixture("owner-snoozed", "【负责人·AI】评审团", {
+      snoozedAt: "2026-06-01T09:00:00.000Z",
+      snoozedUntil: "2099-01-01T09:00:00.000Z",
+    });
+    const show = vi.fn().mockResolvedValue(null);
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+    vi.mocked(useProjects).mockReturnValue([local]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([snoozed]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          local.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    stack.defer(() => {
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const row = screen.getByText("评审团").first();
+    await expect.element(row).toBeInTheDocument();
+    expect(row.element().closest("[data-sidebar-row]")?.getAttribute("data-sidebar-parent")).toBe(
+      "shelf:owner",
+    );
+    await userEvent.click(row, { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    const items = (show.mock.lastCall?.[0] ?? []) as ReadonlyArray<{ id?: string }>;
+    const ids = items.map((item) => item.id);
+    expect(ids).toContain("unsnooze");
+    expect(ids).not.toContain("snooze");
+  });
+});
+
 // regression: #41549 a grouped project's folder New thread went to the primary copy
 describe("sidebar project folder new thread", () => {
   it("starts in the copy of the viewed thread, as the new-thread shortcut does", async () => {

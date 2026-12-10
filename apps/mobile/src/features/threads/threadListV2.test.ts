@@ -38,6 +38,9 @@ import {
   buildThreadListV2ListItems,
   getThreadListV2OrderedSection,
   layoutThreadListV2RowMenuActions,
+  nextSnoozeWakeAfter,
+  threadListV2LayoutTime,
+  threadListV2ShowsIdleOwnerStatus,
   resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SwipeActions,
   resolveThreadListV2SnoozePresets,
@@ -2453,5 +2456,210 @@ describe("Owner shelf", () => {
         }),
       ).toBe(false);
     }
+  });
+});
+
+describe("Owner shelf follow-ups", () => {
+  const running = {
+    status: "running" as const,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: NOW,
+  };
+  const owner = (id: string, title: string, input: Partial<EnvironmentThreadShell> = {}) =>
+    makeThread({ id: ThreadId.make(id), title, createdAt: "2026-06-01T00:00:00.000Z", ...input });
+  const ids = (layout: ReturnType<typeof buildThreadListV2Items>) =>
+    layout.items.map((item) => item.thread.id);
+
+  it("marks a snoozed owner as snoozed so its swipe and menu offer Wake", () => {
+    const snoozed = owner("owner-snoozed", "【负责人】评审团", {
+      snoozedAt: "2026-06-01T09:00:00.000Z",
+      snoozedUntil: "2026-06-03T09:00:00.000Z",
+    });
+    const layout = buildThreadListV2Items({
+      threads: [snoozed],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const item = layout.items[0]!;
+    expect(item.owner).toBe(true);
+    expect(item.snoozed).toBe(true);
+    expect(layout.ownerCount).toBe(1);
+    expect(layout.snoozedCount).toBe(0);
+    expect(
+      resolveThreadListV2SwipeActions({
+        variant: item.variant,
+        settlementSupported: true,
+        snoozeSupported: true,
+        snoozable: true,
+        snoozed: item.snoozed,
+      }).primary,
+    ).toBe("unsnooze");
+  });
+
+  it("sorts and labels a missed check-in on the same clock, and wakes at the moment it is missed", () => {
+    const overdue = owner("owner-overdue", "【负责人】发版", {
+      snoozedAt: "2026-06-02T08:00:00.000Z",
+      snoozedUntil: "2026-06-02T10:00:00.000Z",
+    });
+    const working = owner("owner-working", "【负责人】迁移", {
+      runtime: running,
+      latestRun: {
+        runId: RunId.make("run-working"),
+        status: "running",
+        requestedAt: "2026-06-02T09:00:00.000Z",
+        startedAt: "2026-06-02T09:00:00.000Z",
+        completedAt: null,
+        assistantMessageId: null,
+      },
+    });
+    const threads = [working, overdue];
+    // The list clock jumps to the moment the check-in turns overdue, not the wake before it.
+    expect(nextSnoozeWakeAfter(threads, Date.parse("2026-06-02T10:00:00.000Z"))).toBe(
+      Date.parse("2026-06-02T10:02:00.000Z"),
+    );
+    const layoutNow = threadListV2LayoutTime({
+      threads,
+      now: "2026-06-02T12:00:00.000Z",
+      searchQuery: "",
+    });
+    expect(layoutNow).toBe("2026-06-02T10:02:00.000Z");
+    const layout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: layoutNow,
+      workingShelfEnabled: true,
+    });
+    expect(ids(layout)).toEqual(["owner-overdue", "owner-working"]);
+    const rows = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      ownerCount: layout.ownerCount,
+      ownerVisibleCount: layout.ownerVisibleCount,
+      ownerShelfHeaderIndex: layout.ownerShelfHeaderIndex,
+      snoozeLabelNow: "2026-06-02T12:00:00.000Z",
+      ownerClock: layoutNow,
+    });
+    const overdueRow = rows.find(
+      (item) => item.type === "v2-thread" && item.item.thread.id === "owner-overdue",
+    );
+    expect(overdueRow?.type === "v2-thread" && overdueRow.owner?.receiptOverdue).toBe(true);
+    // Inside the grace the passed wake is neither next nor missed.
+    const inGrace = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      snoozeLabelNow: "2026-06-02T10:01:00.000Z",
+      ownerClock: "2026-06-02T10:01:00.000Z",
+    }).find((item) => item.type === "v2-thread" && item.item.thread.id === "owner-overdue");
+    expect(inGrace?.type === "v2-thread" && inGrace.owner?.receiptLabel).toBeNull();
+  });
+
+  it("leaves hidden owners out of pinned reordering while keeping their stored keys", () => {
+    const pinned = (id: string, title: string, key: string) =>
+      owner(id, title, { pinnedAt: NOW, pinOrderKey: key });
+    const a = pinned("a", "A", "a0");
+    const hiddenOwner = pinned("owner", "【负责人】隐藏", "a1");
+    const b = pinned("b", "B", "a2");
+    const threads = [a, hiddenOwner, b];
+    const ordered = getThreadListV2OrderedSection({ threads, section: "pinned", now: NOW });
+    expect(ordered.map((thread) => thread.id)).toEqual(["a", "b"]);
+    const assignments = createThreadMovePlanner({
+      ordered,
+      allThreads: threads,
+      section: "pinned",
+      reorderableEnvironmentIds: new Set([environmentId]),
+    })(`${environmentId}:b`, "up");
+    expect(assignments).not.toBeNull();
+    const keyOf = (id: string, stored: string) =>
+      assignments!.find((assignment) => assignment.id === `${environmentId}:${id}`)?.orderKey ??
+      stored;
+    // On screen B now sits above A; the hidden owner is not rewritten and no row takes its key.
+    expect(keyOf("b", "a2") < keyOf("a", "a0")).toBe(true);
+    expect(assignments!.some((assignment) => assignment.id === `${environmentId}:owner`)).toBe(
+      false,
+    );
+    expect(assignments!.some((assignment) => assignment.orderKey === "a1")).toBe(false);
+  });
+
+  it("keeps a settled owner off the shelf even while a queued message holds it in the list", () => {
+    const settled = owner("owner-settled", "【负责人】已收口", {
+      settledOverride: "settled",
+      settledAt: "2026-06-01T07:00:00.000Z",
+    });
+    const layout = buildThreadListV2Items({
+      threads: [settled],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      queuedThreadKeys: new Set([`${environmentId}:owner-settled`]),
+    });
+    expect(layout.ownerCount).toBe(0);
+    expect(layout.items[0]?.owner).not.toBe(true);
+    expect(ids(layout)).toEqual(["owner-settled"]);
+  });
+
+  it("counts only approvals and questions as waiting, names prefix-only owners, and shows idle", () => {
+    const unreadDone = owner("owner-done", "【负责人】已完成", {
+      lastVisitedAt: "2026-06-01T08:00:00.000Z",
+      latestRun: {
+        runId: RunId.make("run-done"),
+        status: "completed",
+        requestedAt: "2026-06-01T09:00:00.000Z",
+        startedAt: "2026-06-01T09:00:00.000Z",
+        completedAt: "2026-06-01T09:30:00.000Z",
+        assistantMessageId: null,
+      },
+    });
+    const untitled = owner("owner-untitled", "【负责人·财务】");
+    const asking = owner("owner-asking", "【负责人】审批", { hasPendingApprovals: true });
+    const layout = buildThreadListV2Items({
+      threads: [unreadDone, untitled, asking],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    expect(layout.ownerAwaitingCount).toBe(1);
+    expect(ids(layout)[0]).toBe("owner-asking");
+    const row = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      snoozeLabelNow: NOW,
+    }).find((item) => item.type === "v2-thread" && item.item.thread.id === "owner-untitled");
+    expect(row?.type === "v2-thread" && row.owner).toMatchObject({
+      name: "Untitled",
+      kind: "财务",
+    });
+
+    expect(
+      threadListV2ShowsIdleOwnerStatus({
+        owner: true,
+        status: "ready",
+        unread: false,
+        woke: false,
+      }),
+    ).toBe(true);
+    expect(
+      threadListV2ShowsIdleOwnerStatus({ owner: true, status: "ready", unread: true, woke: false }),
+    ).toBe(false);
+    expect(
+      threadListV2ShowsIdleOwnerStatus({
+        owner: true,
+        status: "approval",
+        unread: false,
+        woke: false,
+      }),
+    ).toBe(false);
+    expect(
+      threadListV2ShowsIdleOwnerStatus({
+        owner: false,
+        status: "ready",
+        unread: false,
+        woke: false,
+      }),
+    ).toBe(false);
   });
 });

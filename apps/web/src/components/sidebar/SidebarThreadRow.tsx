@@ -22,7 +22,7 @@ import {
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { parseOwnerTitle, resolveOwnerReceipt } from "@t3tools/client-runtime/state/owner-threads";
+import { parseOwnerTitle } from "@t3tools/client-runtime/state/owner-threads";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
@@ -53,6 +53,7 @@ import {
   FolderGit2Icon,
   GitBranchIcon,
   MessageCircleQuestionIcon,
+  MoonIcon,
   PinIcon,
   PinOffIcon,
   ShieldQuestionIcon,
@@ -210,15 +211,22 @@ function RelativeTimeLabel(props: { timestamp: string | null }) {
     : compactSidebarTimeLabel(props.timestamp, Date.parse(`${nowMinute}:00.000Z`), m);
 }
 
-/** Owner rows: when the thread last moved and when it is due to check in next. */
-function OwnerMetaLine(props: { thread: SidebarThreadSummary; timestampFormat: TimestampFormat }) {
+/**
+ * Owner rows: when the thread last moved and when it is due to check in next. The sidebar
+ * resolves the check-in on the clock it sorts by, so the label and the row's place agree.
+ */
+function OwnerMetaLine(props: {
+  thread: SidebarThreadSummary;
+  timestampFormat: TimestampFormat;
+  receipt: { readonly at: string; readonly overdue: boolean } | null;
+}) {
   const nowMinute = useNowMinute();
   const gt = useGT();
   const m = useMessages();
   const nowMs = Date.parse(`${nowMinute}:00.000Z`);
   const activityAt = resolveThreadActivityTimestamp(props.thread);
   const activity = activityAt === null ? null : formatRelativeTime(activityAt, nowMs, m);
-  const receipt = resolveOwnerReceipt(props.thread, { now: new Date(nowMs).toISOString() });
+  const { receipt } = props;
   return (
     <div
       data-testid="sidebar-owner-meta"
@@ -703,6 +711,7 @@ const TOP_STATUS_ICONS = {
   failed: CircleAlertIcon,
   done: CircleCheckIcon,
   woke: AlarmClockIcon,
+  idle: MoonIcon,
 } as const;
 
 function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
@@ -772,6 +781,9 @@ type SidebarThreadRowProps = {
   preview?: boolean | undefined;
   /** Rows on the owner shelf show the title without its `【负责人…】` prefix, the kind, and check-ins. */
   owner?: boolean | undefined;
+  /** The owner's check-in, resolved by the sidebar on the clock it sorts by. */
+  ownerReceiptAt?: string | null | undefined;
+  ownerReceiptOverdue?: boolean | undefined;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -892,7 +904,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const ownerTitle = props.owner ? parseOwnerTitle(thread.title) : null;
-  const displayTitle = ownerTitle?.name ?? thread.title;
+  const untitledOwner = gt({ context: "an owner thread whose title is only its prefix" })`Untitled`;
+  const displayTitle =
+    ownerTitle === null
+      ? thread.title
+      : ownerTitle.name.length > 0
+        ? ownerTitle.name
+        : untitledOwner;
   const ownerKindBadge = ownerTitle?.kind ? <OwnerKindBadge kind={ownerTitle.kind} /> : null;
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
@@ -1020,7 +1038,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                           icon: "done" as const,
                           className: "text-success-foreground",
                         }
-                      : null;
+                      : props.owner
+                        ? {
+                            label: gt({
+                              context: "thread status: nothing running or waiting",
+                            })`Idle`,
+                            icon: "idle" as const,
+                            className: "text-muted-foreground",
+                          }
+                        : null;
   const topStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {
@@ -2238,7 +2264,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           )}
           {metaLine}
           {props.owner ? (
-            <OwnerMetaLine thread={thread} timestampFormat={props.timestampFormat} />
+            <OwnerMetaLine
+              thread={thread}
+              timestampFormat={props.timestampFormat}
+              receipt={
+                props.ownerReceiptAt == null
+                  ? null
+                  : { at: props.ownerReceiptAt, overdue: props.ownerReceiptOverdue === true }
+              }
+            />
           ) : null}
         </div>
       </ThreadHoverCardTrigger>
