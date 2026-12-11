@@ -515,6 +515,32 @@ const SHELF_COPY = {
     collapse: msg("Collapses the working threads."),
     expand: msg("Expands the working threads."),
   },
+  pinned: {
+    label: msg({ context: "thread list section" })`Pinned`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} pinned thread`,
+          other: part`${{ count }} pinned threads`,
+        },
+      )}`,
+    collapse: msg("Collapses the pinned threads."),
+    expand: msg("Expands the pinned threads."),
+  },
+  recent: {
+    label: msg({ context: "thread list section" })`Recent`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} recent thread`,
+          other: part`${{ count }} recent threads`,
+        },
+      )}`,
+    collapse: msg("Collapses the recent threads."),
+    expand: msg("Expands the recent threads."),
+  },
   snoozed: {
     label: msg({ context: "thread list section" })`Snoozed`,
     count: ({ count }: { count: number }) =>
@@ -554,7 +580,11 @@ function ThreadListV2ShelfHeader(
     <ThreadListV2Section
       label={props.expanded ? label : gt`${{ label }} (${{ count: props.count }})`}
       pane={props.pane}
-      tone={props.kind === "settled" ? "default" : props.kind}
+      tone={
+        props.kind === "settled" || props.kind === "pinned" || props.kind === "recent"
+          ? "default"
+          : props.kind
+      }
       disclosure={{
         expanded: props.expanded,
         disabled: props.disabled,
@@ -643,6 +673,18 @@ export const ThreadListV2WorkingShelfHeader = memo(function ThreadListV2WorkingS
   props: ThreadListV2ShelfHeaderProps,
 ) {
   return <ThreadListV2ShelfHeader {...props} kind="working" />;
+});
+
+export const ThreadListV2PinnedShelfHeader = memo(function ThreadListV2PinnedShelfHeader(
+  props: ThreadListV2ShelfHeaderProps,
+) {
+  return <ThreadListV2ShelfHeader {...props} kind="pinned" />;
+});
+
+export const ThreadListV2RecentShelfHeader = memo(function ThreadListV2RecentShelfHeader(
+  props: ThreadListV2ShelfHeaderProps,
+) {
+  return <ThreadListV2ShelfHeader {...props} kind="recent" />;
 });
 
 export const ThreadListV2SnoozedShelfHeader = memo(function ThreadListV2SnoozedShelfHeader(

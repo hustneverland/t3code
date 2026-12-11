@@ -7267,8 +7267,6 @@
     ]
   ],
   "8b479a8cc85ec5d8": "Search threads",
-  "f633934087f0e639": "Pinned",
-  "3464abb250025c1e": "Recent",
   "265b5694c307f960": "Searching thread messages…",
   "0a92a01bc45dbf9e": ["Looking for \"", ["query"], "\" in messages."],
   "4fb8f22ba6bb3b31": "Search failed",
@@ -10817,6 +10815,7 @@
   "80c7d5ba3fa1bc47": "Opens this agent's thread",
   "1d6d80b2f96bbc4e": ["Opens a read-only view of this agent's thread on ", ["label"]],
   "4c0433f2ec281a32": "No agents in this turn.",
+  "f633934087f0e639": "Pinned",
   "ea787f86d6102a07": "Active",
   "0cf13c0cce4c25bc": "Snoozed",
   "f8d9f7cd7fdae259": "Settled",
@@ -11441,6 +11440,31 @@
   ],
   "ef26178bd63b5b75": "Collapses the working threads.",
   "59f956b4745a8a17": "Expands the working threads.",
+  "922db6175bbaef23": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pinned thread"],
+        "other": [["count"], " pinned threads"]
+      }
+    ]
+  ],
+  "fba35dcd2aeebbfe": "Collapses the pinned threads.",
+  "6aee314692865189": "Expands the pinned threads.",
+  "3464abb250025c1e": "Recent",
+  "cf78848bbb6da0fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " recent thread"],
+        "other": [["count"], " recent threads"]
+      }
+    ]
+  ],
+  "321eb64258a1c825": "Collapses the recent threads.",
+  "bad8f88cdbe4e2f3": "Expands the recent threads.",
   "e590a7ed65dffcee": [
     [
       "count",

@@ -2434,15 +2434,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
     if (plan.kind === "none") return;
     if (plan.kind === "settle" && settlingThreadKeysRef.current.has(activeKey)) return;
-    const assignments =
-      plan.kind === "pin"
-        ? [
-            ...(plan.orderKey === undefined ? [] : [{ id: activeKey, orderKey: plan.orderKey }]),
-            ...plan.extraAssignments,
-          ]
-        : plan.kind === "reorder-pinned" || plan.kind === "move-active"
-          ? plan.assignments
-          : [];
     const dropWrites = resolveSidebarDropWrites({
       plan,
       activeKey,
@@ -2466,7 +2457,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               [...listedThreadByKey].map(([key, thread]) => [key, thread.activeOrderKey ?? null]),
             )
           : pinnedKeysById,
-      assignedKeys: new Map(assignments.map(({ id, orderKey }) => [id, orderKey])),
+      assignedKeys: new Map(dropWrites.assignments.map(({ id, orderKey }) => [id, orderKey])),
     };
     setOptimisticDrop(drop);
     void (async () => {

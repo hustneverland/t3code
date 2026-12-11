@@ -586,7 +586,9 @@ export interface ThreadListV2Layout {
   readonly workingCount: number;
   readonly workingVisibleCount: number;
   readonly workingShelfHeaderIndex: number | null;
+  readonly pinnedCount: number;
   readonly pinnedHeaderIndex: number | null;
+  readonly activeCount: number;
   readonly activeHeaderIndex: number | null;
   readonly snoozedCount: number;
   readonly snoozedShelfHeaderIndex: number | null;
@@ -655,14 +657,22 @@ export interface ThreadListV2WorkingShelfListItem {
   readonly disabled: boolean;
 }
 
+/** The Pinned shelf header; it folds like the other shelves. */
 export interface ThreadListV2PinnedDividerListItem {
   readonly type: "v2-pinned-divider";
   readonly key: "v2-pinned-divider";
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly disabled: boolean;
 }
 
+/** The Recent shelf header; it folds like the other shelves. */
 export interface ThreadListV2ActiveDividerListItem {
   readonly type: "v2-active-divider";
   readonly key: "v2-active-divider";
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly disabled: boolean;
 }
 
 export interface ThreadListV2SnoozedShelfListItem {
@@ -767,9 +777,19 @@ export function threadListV2ListItemsAreEqual(
         previous.disabled === item.disabled
       );
     case "v2-pinned-divider":
-      return previous.type === "v2-pinned-divider";
+      return (
+        previous.type === "v2-pinned-divider" &&
+        previous.count === item.count &&
+        previous.expanded === item.expanded &&
+        previous.disabled === item.disabled
+      );
     case "v2-active-divider":
-      return previous.type === "v2-active-divider";
+      return (
+        previous.type === "v2-active-divider" &&
+        previous.count === item.count &&
+        previous.expanded === item.expanded &&
+        previous.disabled === item.disabled
+      );
     case "v2-snoozed-shelf":
       return (
         previous.type === "v2-snoozed-shelf" &&
@@ -892,7 +912,11 @@ export function buildThreadListV2ListItems(input: {
   readonly workingVisibleCount?: number;
   readonly workingShelfExpanded?: boolean;
   readonly workingShelfHeaderIndex?: number | null;
+  readonly pinnedCount?: number;
+  readonly pinnedShelfExpanded?: boolean;
   readonly pinnedHeaderIndex?: number | null;
+  readonly activeCount?: number;
+  readonly recentShelfExpanded?: boolean;
   readonly activeHeaderIndex?: number | null;
   readonly snoozedCount?: number;
   readonly snoozedShelfExpanded?: boolean;
@@ -1040,21 +1064,30 @@ export function buildThreadListV2ListItems(input: {
         result.push(...threadItems.slice(nonWorkingStart, pinnedStart));
       }
       const pinnedEnd = activeStart ?? activeEnd;
-      if (pinnedEnd > pinnedStart) {
+      // A collapsed shelf keeps its header with no rows (or only the open thread).
+      const pinnedCount = input.pinnedCount ?? pinnedEnd - pinnedStart;
+      if (pinnedCount > 0) {
         result.push({
           type: "v2-pinned-divider",
           key: "v2-pinned-divider",
+          count: pinnedCount,
+          expanded: input.pinnedShelfExpanded !== false,
+          disabled: shelfDisabled,
         });
         result.push(...threadItems.slice(pinnedStart, pinnedEnd));
       }
     }
-    if (activeStart !== null && activeEnd > activeStart) {
+    const activeCount = activeStart === null ? 0 : (input.activeCount ?? activeEnd - activeStart);
+    if (activeStart !== null && activeCount > 0) {
       if (pinnedStart === null && activeStart > nonWorkingStart) {
         result.push(...threadItems.slice(nonWorkingStart, activeStart));
       }
       result.push({
         type: "v2-active-divider",
         key: "v2-active-divider",
+        count: activeCount,
+        expanded: input.recentShelfExpanded !== false,
+        disabled: shelfDisabled,
       });
       result.push(...threadItems.slice(activeStart, activeEnd));
     }
@@ -1066,6 +1099,9 @@ export function buildThreadListV2ListItems(input: {
       result.push({
         type: "v2-active-divider",
         key: "v2-active-divider",
+        count: activeEnd - nonWorkingStart,
+        expanded: input.recentShelfExpanded !== false,
+        disabled: shelfDisabled,
       });
       result.push(...threadItems.slice(nonWorkingStart, activeEnd));
     }
@@ -1143,6 +1179,8 @@ export function buildThreadListV2Items(input: {
   readonly workingShelfExpanded?: boolean;
   readonly attentionShelfExpanded?: boolean;
   readonly ownerShelfExpanded?: boolean;
+  readonly pinnedShelfExpanded?: boolean;
+  readonly recentShelfExpanded?: boolean;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
   readonly snoozedShelfExpanded?: boolean;
@@ -1309,7 +1347,9 @@ export function buildThreadListV2Items(input: {
       workingCount: 0,
       workingVisibleCount: 0,
       workingShelfHeaderIndex: null,
+      pinnedCount: 0,
       pinnedHeaderIndex: null,
+      activeCount: 0,
       activeHeaderIndex: null,
       snoozedCount: 0,
       snoozedShelfHeaderIndex: null,
@@ -1424,8 +1464,15 @@ export function buildThreadListV2Items(input: {
     "pinned",
     pending,
   );
+  const isSelected = (thread: EnvironmentThreadShell) =>
+    `${thread.environmentId}:${thread.id}` === selectedThreadKey;
+  // Collapsed, Pinned and Recent list only the open thread; their order still spans every row.
+  const visiblePinned =
+    input.pinnedShelfExpanded !== false ? orderedPinned : orderedPinned.filter(isSelected);
+  const visibleActive =
+    input.recentShelfExpanded !== false ? orderedActive : orderedActive.filter(isSelected);
   const pinnedHeaderIndex = orderedPinned.length > 0 ? items.length : null;
-  for (const thread of orderedPinned) {
+  for (const thread of visiblePinned) {
     items.push({
       thread,
       variant: "card",
@@ -1436,7 +1483,7 @@ export function buildThreadListV2Items(input: {
     });
   }
   const activeHeaderIndex = orderedActive.length > 0 ? items.length : null;
-  for (const thread of orderedActive) {
+  for (const thread of visibleActive) {
     items.push({
       thread,
       variant: "card",
@@ -1486,7 +1533,9 @@ export function buildThreadListV2Items(input: {
     workingCount: orderedWorking.length,
     workingVisibleCount: visibleWorking.length,
     workingShelfHeaderIndex,
+    pinnedCount: orderedPinned.length,
     pinnedHeaderIndex,
+    activeCount: orderedActive.length,
     activeHeaderIndex,
     snoozedCount: orderedSnoozed.length,
     snoozedShelfHeaderIndex,

@@ -72,7 +72,8 @@ import {
   ThreadListV2OwnerShelfHeader,
   ThreadListV2PendingRow,
   ThreadListV2Row,
-  ThreadListV2SectionDivider,
+  ThreadListV2PinnedShelfHeader,
+  ThreadListV2RecentShelfHeader,
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
@@ -269,11 +270,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfExpanded,
     attentionShelfExpanded,
     ownerShelfExpanded,
+    pinnedShelfExpanded,
+    recentShelfExpanded,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleAttentionShelf,
     toggleOwnerShelf,
+    togglePinnedShelf,
+    toggleRecentShelf,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -319,6 +324,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfExpanded,
     attentionShelfExpanded,
     ownerShelfExpanded,
+    pinnedShelfExpanded,
+    recentShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -564,15 +571,21 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         );
       case "v2-pinned-divider":
         return (
-          <ThreadListV2SectionDivider
-            label={gt({ context: "thread list section" })`Pinned`}
+          <ThreadListV2PinnedShelfHeader
+            count={item.count}
+            disabled={item.disabled}
+            expanded={item.expanded}
+            onToggle={togglePinnedShelf}
             pane="sidebar"
           />
         );
       case "v2-active-divider":
         return (
-          <ThreadListV2SectionDivider
-            label={gt({ context: "thread list section" })`Recent`}
+          <ThreadListV2RecentShelfHeader
+            count={item.count}
+            disabled={item.disabled}
+            expanded={item.expanded}
+            onToggle={toggleRecentShelf}
             pane="sidebar"
           />
         );

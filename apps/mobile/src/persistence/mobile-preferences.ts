@@ -198,6 +198,8 @@ export interface Preferences {
   readonly threadListWorkingShelfExpanded?: boolean;
   readonly threadListAttentionShelfExpanded?: boolean;
   readonly threadListOwnerShelfExpanded?: boolean;
+  readonly threadListPinnedShelfExpanded?: boolean;
+  readonly threadListRecentShelfExpanded?: boolean;
   readonly threadListFilters?: ThreadListFilters;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
@@ -297,6 +299,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListWorkingShelfExpanded?: boolean;
     threadListAttentionShelfExpanded?: boolean;
     threadListOwnerShelfExpanded?: boolean;
+    threadListPinnedShelfExpanded?: boolean;
+    threadListRecentShelfExpanded?: boolean;
     threadListFilters?: ThreadListFilters;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
@@ -494,6 +498,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.threadListOwnerShelfExpanded === "boolean") {
     preferences.threadListOwnerShelfExpanded = parsed.threadListOwnerShelfExpanded;
+  }
+  if (typeof parsed.threadListPinnedShelfExpanded === "boolean") {
+    preferences.threadListPinnedShelfExpanded = parsed.threadListPinnedShelfExpanded;
+  }
+  if (typeof parsed.threadListRecentShelfExpanded === "boolean") {
+    preferences.threadListRecentShelfExpanded = parsed.threadListRecentShelfExpanded;
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;

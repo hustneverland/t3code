@@ -59,6 +59,8 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     workingShelfExpanded: false,
     attentionShelfExpanded: true,
     ownerShelfExpanded: true,
+    pinnedShelfExpanded: true,
+    recentShelfExpanded: true,
     snoozedShelfExpanded: false,
     settledShelfExpanded: true,
     selectedThreadKey: null,

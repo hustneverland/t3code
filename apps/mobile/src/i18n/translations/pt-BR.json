@@ -7414,8 +7414,6 @@
     ]
   ],
   "8b479a8cc85ec5d8": "Pesquisar threads",
-  "f633934087f0e639": "Fixadas",
-  "3464abb250025c1e": "Recent",
   "265b5694c307f960": "Pesquisando nas mensagens das threads…",
   "0a92a01bc45dbf9e": ["Procurando \"", ["query"], "\" nas mensagens."],
   "4fb8f22ba6bb3b31": "Falha na pesquisa",
@@ -11003,6 +11001,7 @@
     ["label"]
   ],
   "4c0433f2ec281a32": "Nenhum agente neste turno.",
+  "f633934087f0e639": "Fixadas",
   "ea787f86d6102a07": "Ativas",
   "0cf13c0cce4c25bc": "Adiadas",
   "f8d9f7cd7fdae259": "Concluídas",
@@ -11638,6 +11637,31 @@
   ],
   "ef26178bd63b5b75": "Recolhe as threads em andamento.",
   "59f956b4745a8a17": "Expande as threads em andamento.",
+  "922db6175bbaef23": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pinned thread"],
+        "other": [["count"], " pinned threads"]
+      }
+    ]
+  ],
+  "fba35dcd2aeebbfe": "Collapses the pinned threads.",
+  "6aee314692865189": "Expands the pinned threads.",
+  "3464abb250025c1e": "Recent",
+  "cf78848bbb6da0fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " recent thread"],
+        "other": [["count"], " recent threads"]
+      }
+    ]
+  ],
+  "321eb64258a1c825": "Collapses the recent threads.",
+  "bad8f88cdbe4e2f3": "Expands the recent threads.",
   "e590a7ed65dffcee": [
     [
       "count",

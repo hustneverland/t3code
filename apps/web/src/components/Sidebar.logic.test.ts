@@ -1344,6 +1344,26 @@ describe("Working shelf (beta)", () => {
       });
       expect(touched.map((thread) => thread.id).toSorted()).toEqual(["A", "B", "X"]);
       expect(writes.map(({ thread }) => thread.id)).toContain("A");
+      // Looked up among the visible rows only, the hidden A would lose its write.
+      const visibleOnly = resolveSidebarDropWrites({
+        plan,
+        activeKey: "X",
+        threadByKey: new Map([pinned[1]!, x].map((thread) => [thread.id, thread])),
+      });
+      expect(visibleOnly.writes.map(({ thread }) => thread.id)).not.toContain("A");
+      expect(visibleOnly.touched.map((thread) => thread.id)).not.toContain("A");
+
+      // The drop assigns X's own pin key ahead of the keys it writes afterwards.
+      const { assignments } = resolveSidebarDropWrites({
+        plan,
+        activeKey: "X",
+        threadByKey: everyThread,
+      });
+      expect(assignments.map(({ id }) => id)).toEqual([
+        "X",
+        ...writes.map(({ thread }) => thread.id),
+      ]);
+      expect(assignments[0]?.orderKey).toBe(plan.orderKey);
 
       // Save what the drop writes, then reload: the hidden A keeps its place above X.
       const saved = new Map(writes.map(({ thread, orderKey }) => [thread.id, orderKey]));

@@ -2850,3 +2850,100 @@ describe("Owner shelf second review", () => {
     expect(row?.type === "v2-thread" && row.owner?.receiptOverdue).toBe(false);
   });
 });
+
+describe("Pinned and Recent shelves fold", () => {
+  const pinnedAt = (minute: number) => `2026-06-01T12:0${minute}:00.000Z`;
+  const threads = [
+    makeThread({ id: ThreadId.make("pinned-a"), title: "pinned a", pinnedAt: pinnedAt(1) }),
+    makeThread({ id: ThreadId.make("pinned-b"), title: "pinned b", pinnedAt: pinnedAt(2) }),
+    makeThread({ id: ThreadId.make("recent-a"), title: "recent a" }),
+    makeThread({ id: ThreadId.make("recent-b"), title: "recent b" }),
+  ];
+  const build = (overrides: Partial<Parameters<typeof buildThreadListV2Items>[0]> = {}) =>
+    buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      ...overrides,
+    });
+  const list = (
+    layout: ReturnType<typeof buildThreadListV2Items>,
+    expanded: { pinned?: boolean; recent?: boolean } = {},
+  ) =>
+    buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      pinnedCount: layout.pinnedCount,
+      pinnedShelfExpanded: expanded.pinned ?? true,
+      pinnedHeaderIndex: layout.pinnedHeaderIndex,
+      activeCount: layout.activeCount,
+      recentShelfExpanded: expanded.recent ?? true,
+      activeHeaderIndex: layout.activeHeaderIndex,
+    });
+  const tokens = (items: ReturnType<typeof list>) =>
+    items.map((item) => (item.type === "v2-thread" ? item.item.thread.id : item.type));
+
+  it("keeps each header with its full count while its rows fold away", () => {
+    const expanded = list(build());
+    expect(tokens(expanded)).toEqual([
+      "v2-pinned-divider",
+      "pinned-a",
+      "pinned-b",
+      "v2-active-divider",
+      "recent-a",
+      "recent-b",
+    ]);
+    expect(expanded[0]).toMatchObject({ count: 2, expanded: true, disabled: false });
+
+    const folded = build({ pinnedShelfExpanded: false, recentShelfExpanded: false });
+    expect(folded.pinnedCount).toBe(2);
+    expect(folded.activeCount).toBe(2);
+    const items = list(folded, { pinned: false, recent: false });
+    expect(tokens(items)).toEqual(["v2-pinned-divider", "v2-active-divider"]);
+    expect(items[0]).toMatchObject({ type: "v2-pinned-divider", count: 2, expanded: false });
+    expect(items[1]).toMatchObject({ type: "v2-active-divider", count: 2, expanded: false });
+    // Folding changes the header, so a recycled cell re-renders it.
+    expect(threadListV2ListItemsAreEqual(expanded[0]!, items[0]!)).toBe(false);
+  });
+
+  it("keeps the open thread under its folded shelf", () => {
+    const layout = build({
+      pinnedShelfExpanded: false,
+      recentShelfExpanded: false,
+      selectedThreadKey: `${environmentId}:pinned-a`,
+    });
+    expect(tokens(list(layout, { pinned: false, recent: false }))).toEqual([
+      "v2-pinned-divider",
+      "pinned-a",
+      "v2-active-divider",
+    ]);
+    const recentOpen = build({
+      recentShelfExpanded: false,
+      selectedThreadKey: `${environmentId}:recent-b`,
+    });
+    expect(tokens(list(recentOpen, { recent: false }))).toEqual([
+      "v2-pinned-divider",
+      "pinned-a",
+      "pinned-b",
+      "v2-active-divider",
+      "recent-b",
+    ]);
+  });
+
+  it("still finds folded rows by search, and moves plan against every pinned row", () => {
+    const search = build({
+      pinnedShelfExpanded: false,
+      recentShelfExpanded: false,
+      searchQuery: "pinned a",
+    });
+    expect(search.items.map((item) => item.thread.id)).toContain("pinned-a");
+
+    // Folding only hides rows: the section order moves plan against still spans both pins.
+    expect(
+      getThreadListV2OrderedSection({ threads, section: "pinned", now: NOW }).map(
+        (thread) => thread.id,
+      ),
+    ).toEqual(["pinned-a", "pinned-b"]);
+  });
+});

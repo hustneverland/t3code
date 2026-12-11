@@ -80,7 +80,8 @@ import {
   ThreadListV2OwnerShelfHeader,
   ThreadListV2PendingRow,
   ThreadListV2Row,
-  ThreadListV2SectionDivider,
+  ThreadListV2PinnedShelfHeader,
+  ThreadListV2RecentShelfHeader,
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
@@ -406,11 +407,15 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfExpanded,
     attentionShelfExpanded,
     ownerShelfExpanded,
+    pinnedShelfExpanded,
+    recentShelfExpanded,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleAttentionShelf,
     toggleOwnerShelf,
+    togglePinnedShelf,
+    toggleRecentShelf,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -456,6 +461,8 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfExpanded,
     attentionShelfExpanded,
     ownerShelfExpanded,
+    pinnedShelfExpanded,
+    recentShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -549,10 +556,24 @@ export function HomeScreen(props: HomeScreenProps) {
       );
     }
     if (item.type === "v2-pinned-divider") {
-      return <ThreadListV2SectionDivider label={gt({ context: "thread list section" })`Pinned`} />;
+      return (
+        <ThreadListV2PinnedShelfHeader
+          count={item.count}
+          disabled={item.disabled}
+          expanded={item.expanded}
+          onToggle={togglePinnedShelf}
+        />
+      );
     }
     if (item.type === "v2-active-divider") {
-      return <ThreadListV2SectionDivider label={gt({ context: "thread list section" })`Recent`} />;
+      return (
+        <ThreadListV2RecentShelfHeader
+          count={item.count}
+          disabled={item.disabled}
+          expanded={item.expanded}
+          onToggle={toggleRecentShelf}
+        />
+      );
     }
     if (item.type === "v2-snoozed-shelf") {
       return (

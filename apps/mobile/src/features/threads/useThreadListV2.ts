@@ -85,6 +85,8 @@ export function useThreadListV2(input: {
   readonly workingShelfExpanded: boolean;
   readonly attentionShelfExpanded: boolean;
   readonly ownerShelfExpanded: boolean;
+  readonly pinnedShelfExpanded: boolean;
+  readonly recentShelfExpanded: boolean;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
@@ -174,6 +176,8 @@ export function useThreadListV2(input: {
         workingShelfExpanded: input.workingShelfExpanded,
         attentionShelfExpanded: input.attentionShelfExpanded,
         ownerShelfExpanded: input.ownerShelfExpanded,
+        pinnedShelfExpanded: input.pinnedShelfExpanded,
+        recentShelfExpanded: input.recentShelfExpanded,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
@@ -208,6 +212,8 @@ export function useThreadListV2(input: {
       input.workingShelfExpanded,
       input.attentionShelfExpanded,
       input.ownerShelfExpanded,
+      input.pinnedShelfExpanded,
+      input.recentShelfExpanded,
       inbox.returnedAt,
       inbox.isWorking,
       input.snoozedShelfExpanded,
@@ -256,7 +262,11 @@ export function useThreadListV2(input: {
         workingVisibleCount: layout.workingVisibleCount,
         workingShelfExpanded: input.workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+        pinnedCount: layout.pinnedCount,
+        pinnedShelfExpanded: input.pinnedShelfExpanded,
         pinnedHeaderIndex: layout.pinnedHeaderIndex,
+        activeCount: layout.activeCount,
+        recentShelfExpanded: input.recentShelfExpanded,
         activeHeaderIndex: layout.activeHeaderIndex,
         snoozedCount: layout.snoozedCount,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
@@ -277,6 +287,8 @@ export function useThreadListV2(input: {
       input.attentionShelfExpanded,
       input.ownerShelfExpanded,
       input.workingShelfExpanded,
+      input.pinnedShelfExpanded,
+      input.recentShelfExpanded,
       input.snoozedShelfExpanded,
       input.settledShelfExpanded,
       input.now,

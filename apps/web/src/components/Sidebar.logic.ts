@@ -391,8 +391,9 @@ export type SidebarThreadDropPlan =
   | { readonly kind: "settle" };
 
 /**
- * The threads a drop touches and the order keys it writes. Look rows up among every listed
- * thread: a collapsed shelf hides rows whose keys the new order still has to materialize.
+ * The threads a drop touches, every order key it assigns (the pinned row's own key included),
+ * and the key writes that follow the move itself. Look rows up among every listed thread: a
+ * collapsed shelf hides rows whose keys the new order still has to materialize.
  */
 export function resolveSidebarDropWrites<T>(input: {
   readonly plan: Exclude<SidebarThreadDropPlan, { kind: "none" }>;
@@ -400,6 +401,7 @@ export function resolveSidebarDropWrites<T>(input: {
   readonly threadByKey: ReadonlyMap<string, T>;
 }): {
   readonly touched: readonly T[];
+  readonly assignments: ReadonlyArray<{ readonly id: string; readonly orderKey: string }>;
   readonly writes: ReadonlyArray<{ readonly thread: T; readonly orderKey: string }>;
 } {
   const { plan, activeKey, threadByKey } = input;
@@ -411,6 +413,10 @@ export function resolveSidebarDropWrites<T>(input: {
         : [];
   const touchedKeys = new Set([activeKey, ...keyWrites.map(({ id }) => id)]);
   return {
+    assignments:
+      plan.kind === "pin" && plan.orderKey !== undefined
+        ? [{ id: activeKey, orderKey: plan.orderKey }, ...keyWrites]
+        : keyWrites,
     touched: [...touchedKeys].flatMap((key) => {
       const thread = threadByKey.get(key);
       return thread === undefined ? [] : [thread];
