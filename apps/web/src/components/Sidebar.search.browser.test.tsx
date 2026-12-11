@@ -63,3 +63,42 @@ it("keeps the search query and results after opening a result", async () => {
   await expect.element(search).toHaveValue("search-");
   await expect.element(results.getByRole("option")).toHaveLength(2);
 });
+
+it("finds a thread hidden in a collapsed Recent shelf", async () => {
+  const hidden = threadWithHistory("collapsed-recent", 1);
+  const open = threadWithHistory("collapsed-open", 1);
+  using _environment = installFakeEnvironment([hidden, open]);
+  localStorage.setItem("t3code:sidebar:recent-expanded", "false");
+  using _storage = {
+    [Symbol.dispose]: () => localStorage.removeItem("t3code:sidebar:recent-expanded"),
+  };
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  using _auth = vi
+    .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
+    .mockResolvedValue({ status: "authenticated" });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${open.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const recentToggle = screen.getByTestId("sidebar-recent-shelf-toggle");
+  await expect.element(recentToggle).toHaveAttribute("aria-expanded", "false");
+  await expect.element(recentToggle).toHaveTextContent("Recent2");
+  // Only the open thread stays listed under the collapsed shelf.
+  const list = screen.getByTestId("sidebar-row-card");
+  await expect.element(list).toHaveLength(1);
+  await expect.element(list.getByText(open.title)).toBeInTheDocument();
+
+  await userEvent.fill(
+    screen.getByRole("combobox", { name: "Search threads" }),
+    "collapsed-recent",
+  );
+  const results = screen.getByRole("listbox", { name: "Thread search results" });
+  await expect
+    .element(results.getByRole("option", { name: new RegExp(hidden.title) }))
+    .toBeVisible();
+});

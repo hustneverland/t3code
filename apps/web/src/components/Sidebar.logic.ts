@@ -337,6 +337,36 @@ export function resolveSidebarDropTarget(
   return { section, pinnedOrder, activeOrder };
 }
 
+/**
+ * Restores the rows a collapsed shelf hides into a drop target's order. The dropped row keeps its
+ * place beside any visible neighbour (such as the open thread). With none, a row already in the
+ * shelf stays put and an incoming row goes to the top, just under the header it was dropped on.
+ */
+export function fillCollapsedDropOrder(
+  visibleOrder: readonly string[],
+  fullOrder: readonly string[],
+  activeKey: string,
+): string[] {
+  const rest = fullOrder.filter((key) => key !== activeKey);
+  const at = visibleOrder.indexOf(activeKey);
+  if (at === -1) return rest;
+  const listed = new Set(rest);
+  const next = visibleOrder.slice(at + 1).find((key) => listed.has(key));
+  let previous: string | undefined;
+  for (const key of visibleOrder.slice(0, at)) if (listed.has(key)) previous = key;
+  if (next === undefined && previous === undefined && rest.length < fullOrder.length) {
+    return [...fullOrder];
+  }
+  const index =
+    next !== undefined
+      ? rest.indexOf(next)
+      : previous !== undefined
+        ? rest.indexOf(previous) + 1
+        : 0;
+  rest.splice(index, 0, activeKey);
+  return rest;
+}
+
 type SidebarThreadDropPlan =
   | { readonly kind: "none" }
   | {

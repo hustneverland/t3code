@@ -28,6 +28,7 @@ import {
   shouldShowThreadUnreadDot,
   sortInboxThreadsByReturn,
   resolveSidebarDropTarget,
+  fillCollapsedDropOrder,
   sidebarMarkerId,
   planSidebarThreadDrop,
   resolveSidebarReorderableThreadKeys,
@@ -1270,6 +1271,54 @@ describe("Working shelf (beta)", () => {
         pinnedOrder: [],
         activeOrder: ["a1", "a2", "p1"],
       });
+    });
+
+    it("pins into a collapsed Pinned shelf against its hidden rows", () => {
+      // Collapsed Pinned lists no rows; dropping on its header lands under it.
+      const collapsed: readonly SidebarListItem[] = [
+        marker("pinned-header"),
+        marker("pinned-divider"),
+        row("a1", "active"),
+        row("a2", "active"),
+        marker("settled-header"),
+      ];
+      const target = resolveSidebarDropTarget(collapsed, "a2", sidebarMarkerId("pinned-header"))!;
+      expect(target).toEqual({ section: "pinned", pinnedOrder: ["a2"], activeOrder: ["a1"] });
+      const pinnedOrder = fillCollapsedDropOrder(target.pinnedOrder, ["p1", "p2"], "a2");
+      expect(pinnedOrder).toEqual(["a2", "p1", "p2"]);
+      expect(
+        planSidebarThreadDrop({
+          activeKey: "a2",
+          activeSection: "active",
+          target: { ...target, pinnedOrder },
+          pinnedOrder: ["p1", "p2"],
+          pinnedKeysById: new Map([
+            ["p1", "m"],
+            ["p2", "t"],
+          ]),
+          activeOrder: ["a1", "a2"],
+          activeKeysById: new Map(),
+        }),
+      ).toMatchObject({ kind: "pin", order: ["a2", "p1", "p2"] });
+    });
+
+    it("keeps a drop beside the open thread a collapsed shelf still lists", () => {
+      expect(fillCollapsedDropOrder(["p2", "x"], ["p1", "p2", "p3"], "x")).toEqual([
+        "p1",
+        "p2",
+        "x",
+        "p3",
+      ]);
+      expect(fillCollapsedDropOrder(["x", "p2"], ["p1", "p2", "p3"], "x")).toEqual([
+        "p1",
+        "x",
+        "p2",
+        "p3",
+      ]);
+      // The open pinned thread alone in its collapsed shelf has nowhere to move.
+      expect(fillCollapsedDropOrder(["p2"], ["p1", "p2", "p3"], "p2")).toEqual(["p1", "p2", "p3"]);
+      // A target that moves the row elsewhere keeps the hidden rows without it.
+      expect(fillCollapsedDropOrder([], ["a1", "x", "a2"], "x")).toEqual(["a1", "a2"]);
     });
 
     it("never drops into the Attention shelf above Working and Pinned", () => {

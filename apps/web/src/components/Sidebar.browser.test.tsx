@@ -280,8 +280,9 @@ it("shows Needs attention, Working, Pinned, and Recent section headers in Chines
   const recentHeader = screen.getByTestId("sidebar-pinned-divider");
   await expect.element(attentionHeader).toHaveTextContent("待处理1");
   await expect.element(workingHeader).toHaveTextContent("进行中1");
-  await expect.element(pinnedHeader).toHaveTextContent("置顶");
-  await expect.element(recentHeader).toHaveTextContent("最近");
+  // Pinned and Recent fold like the other shelves, with a trailing count.
+  await expect.element(pinnedHeader).toHaveTextContent("置顶1");
+  await expect.element(recentHeader).toHaveTextContent("最近1");
 
   const attentionEl = attentionHeader.element();
   const workingEl = workingHeader.element();
@@ -296,6 +297,88 @@ it("shows Needs attention, Working, Pinned, and Recent section headers in Chines
   expect(
     Boolean(pinnedEl.compareDocumentPosition(recentEl) & Node.DOCUMENT_POSITION_FOLLOWING),
   ).toBe(true);
+});
+
+it("collapses Pinned and Recent from their headers, keeps the open thread, and remembers it", async () => {
+  using stack = new DisposableStack();
+  stack.defer(() => {
+    removeLocalStorageItem("t3code:sidebar:pinned-expanded");
+    removeLocalStorageItem("t3code:sidebar:recent-expanded");
+  });
+  const local = project("local-project");
+  const thread = (id: string, title: string, pinnedAt?: string) =>
+    makeThreadFixture({
+      id: ThreadId.make(id),
+      projectId: local.id,
+      environmentId: local.environmentId,
+      title,
+      runtime: null,
+      ...(pinnedAt === undefined ? {} : { pinnedAt }),
+    });
+  const openThread = thread("recent-open", "Open recent task");
+  vi.mocked(useProjects).mockReturnValue([local]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    thread("pinned-a", "First pinned task", "2026-06-01T12:00:00.000Z"),
+    thread("pinned-b", "Second pinned task", "2026-06-01T12:01:00.000Z"),
+    thread("recent-other", "Other recent task"),
+    openThread,
+  ]);
+  const threadRef = scopeThreadRef(openThread.environmentId, openThread.id);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: null,
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn(),
+    routeDraftId: null,
+    routeThreadRef: threadRef,
+  });
+  const renderSidebar = () =>
+    render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { locale: "zh" },
+    );
+  {
+    await using screen = await renderSidebar();
+    const pinnedToggle = screen.getByTestId("sidebar-pinned-shelf-toggle");
+    const recentToggle = screen.getByTestId("sidebar-recent-shelf-toggle");
+    await expect.element(pinnedToggle).toHaveTextContent("置顶2");
+    await expect.element(recentToggle).toHaveTextContent("最近2");
+    await expect.element(pinnedToggle).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText("First pinned task")).toBeInTheDocument();
+
+    // The shift guard drops pointer presses on a row that just appeared; keys pass.
+    pinnedToggle.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(pinnedToggle).toHaveAttribute("aria-expanded", "false");
+    await expect.element(pinnedToggle).toHaveTextContent("置顶2");
+    await expect.element(screen.getByText("First pinned task")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Second pinned task")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Other recent task")).toBeInTheDocument();
+
+    // Left arrow collapses an open shelf header, as on the other shelves.
+    recentToggle.element().focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(recentToggle).toHaveAttribute("aria-expanded", "false");
+    await expect.element(screen.getByText("Other recent task")).not.toBeInTheDocument();
+    // The open thread stays listed under its collapsed shelf.
+    await expect.element(screen.getByText("Open recent task")).toBeInTheDocument();
+  }
+  expect(localStorage.getItem("t3code:sidebar:pinned-expanded")).toBe("false");
+  expect(localStorage.getItem("t3code:sidebar:recent-expanded")).toBe("false");
+
+  await using screen = await renderSidebar();
+  const pinnedToggle = screen.getByTestId("sidebar-pinned-shelf-toggle");
+  await expect.element(pinnedToggle).toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByText("First pinned task")).not.toBeInTheDocument();
+  pinnedToggle.element().focus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(pinnedToggle).toHaveAttribute("aria-expanded", "true");
+  await expect.element(screen.getByText("First pinned task")).toBeInTheDocument();
+  await expect.element(screen.getByText("Second pinned task")).toBeInTheDocument();
 });
 
 it("lists owner threads on their own shelf below Needs attention, in Chinese", async () => {

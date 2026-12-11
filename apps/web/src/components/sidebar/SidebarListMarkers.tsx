@@ -81,15 +81,19 @@ export function SidebarDragBoundary(props: {
   staticLabel?: string | undefined;
   visible: boolean;
   isDropTarget: boolean;
+  /** A muted trailing count on the resting header. */
+  count: number;
+  toggle: { expanded: boolean; onToggle: () => void };
 }) {
   const showStaticDivider = !props.visible && props.staticLabel !== undefined;
+  const shelf = props.marker === "pinned-header" ? "pinned" : "recent";
   return (
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
       className={cn(
-        "pointer-events-none relative mx-0.5",
-        showStaticDivider ? "mt-2 h-8" : "-mb-px h-0",
+        "relative mx-0.5",
+        showStaticDivider ? "mt-2 h-8" : "pointer-events-none -mb-px h-0",
       )}
     >
       {props.visible ? (
@@ -111,10 +115,16 @@ export function SidebarDragBoundary(props: {
           />
         </div>
       ) : showStaticDivider ? (
-        <div className="flex h-8 w-full items-center gap-2 px-2 text-xs font-medium text-sidebar-muted-foreground">
-          <span className="min-w-0 truncate">{props.staticLabel}</span>
-          <span aria-hidden className="h-px min-w-2 flex-1 bg-sidebar-border/50" />
-        </div>
+        <CollapsibleSectionHeader
+          data-sidebar-row={`shelf:${shelf}`}
+          onClick={props.toggle.onToggle}
+          expanded={props.toggle.expanded}
+          showRule
+          data-testid={`sidebar-${shelf}-shelf-toggle`}
+          accessory={<span className="font-normal tabular-nums">{props.count}</span>}
+        >
+          {props.staticLabel}
+        </CollapsibleSectionHeader>
       ) : null}
     </SortableSidebarMarker>
   );
