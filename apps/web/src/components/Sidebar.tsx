@@ -208,6 +208,7 @@ import {
   resolveAdjacentThreadId,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
+  resolveSidebarDropWrites,
   fillCollapsedDropOrder,
   resolveSidebarDropVerb,
   resolveSidebarThreadSection,
@@ -731,6 +732,8 @@ function useSidebarThreads(input: {
     visibleActiveThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
+    // Collapsed shelves leave rows out of threadByKey that drops still reorder.
+    listedThreadByKey: new Map(threads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set([
       ...snoozedThreads.map(threadShellKey),
@@ -1563,6 +1566,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visibleActiveThreads,
     orderedThreadKeys,
     threadByKey,
+    listedThreadByKey,
     settledThreadKeys,
     snoozedThreadKeys,
     sectionByThreadKey,
@@ -2439,15 +2443,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : plan.kind === "reorder-pinned" || plan.kind === "move-active"
           ? plan.assignments
           : [];
-    if (
-      !checkThreadOperations(
-        [activeKey, ...assignments.map(({ id }) => id)].flatMap((key) => {
-          const thread = threadByKey.get(key);
-          return thread ? [thread] : [];
-        }),
-      )
-    )
-      return;
+    const dropWrites = resolveSidebarDropWrites({
+      plan,
+      activeKey,
+      threadByKey: listedThreadByKey,
+    });
+    if (!checkThreadOperations(dropWrites.touched)) return;
     const drop = {
       key: activeKey,
       sourceSection: activeSection,
@@ -2461,7 +2462,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // Stored keys, not sort keys: an unpinned row gaining its implied key is not a foreign write.
       keysAtDrop:
         target.section === "active"
-          ? new Map([...threadByKey].map(([key, thread]) => [key, thread.activeOrderKey ?? null]))
+          ? new Map(
+              [...listedThreadByKey].map(([key, thread]) => [key, thread.activeOrderKey ?? null]),
+            )
           : pinnedKeysById,
       assignedKeys: new Map(assignments.map(({ id, orderKey }) => [id, orderKey])),
     };
@@ -2531,15 +2534,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         case "reorder-pinned":
           break;
       }
-      const keyWrites = plan.kind === "pin" ? plan.extraAssignments : plan.assignments;
-      for (const assignment of keyWrites) {
-        const thread = threadByKey.get(assignment.id);
-        if (thread === undefined) continue;
+      for (const { thread, orderKey } of dropWrites.writes) {
         if (
           !(await run(
             (plan.kind === "move-active" ? reorderActiveThread : reorderPinnedThread)(
               scopeThreadRef(thread.environmentId, thread.id),
-              assignment.orderKey,
+              orderKey,
             ),
             plan.kind === "move-active"
               ? gt`Failed to reorder active threads`

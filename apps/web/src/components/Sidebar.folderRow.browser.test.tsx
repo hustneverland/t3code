@@ -58,3 +58,39 @@ it("offers snooze on an active thread row inside a boring sidebar folder", async
     expect(row.getByRole("button", { name }).element().getBoundingClientRect().height).toBe(24);
   }
 });
+
+it("steps between the Recent header and its project folders with arrow keys", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("folder-nav", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using _storage = {
+    [Symbol.dispose]: () => localStorage.removeItem("t3code:sidebar:recent-expanded"),
+  };
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    boringSidebarEnabled: true,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const recent = page.getByTestId("sidebar-recent-shelf-toggle");
+  const folder = page.getByRole("button", { name: /^render/ });
+  await expect.element(recent).toHaveAttribute("aria-expanded", "true");
+  await expect.element(folder).toHaveAttribute("aria-expanded", "true");
+
+  // Right from the open Recent header enters its first folder.
+  recent.element().focus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(folder).toHaveFocus();
+  // Left folds the open folder, then a second Left returns to the Recent header.
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(folder).toHaveAttribute("aria-expanded", "false");
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(recent).toHaveFocus();
+
+  // Folding Recent hides its folders.
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(recent).toHaveAttribute("aria-expanded", "false");
+  await expect.element(page.getByTestId("sidebar-project-folder")).not.toBeInTheDocument();
+});

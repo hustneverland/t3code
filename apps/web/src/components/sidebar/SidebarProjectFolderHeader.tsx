@@ -102,6 +102,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       <button
         type="button"
         data-sidebar-row={rowId}
+        // Folders sit on the Recent shelf, so arrow keys step between them and its header.
+        data-sidebar-parent="shelf:recent"
         aria-expanded={!collapsed}
         onClick={() => props.onToggle(group)}
         onContextMenu={(event) => {

@@ -367,7 +367,7 @@ export function fillCollapsedDropOrder(
   return rest;
 }
 
-type SidebarThreadDropPlan =
+export type SidebarThreadDropPlan =
   | { readonly kind: "none" }
   | {
       readonly kind: "reorder-pinned";
@@ -389,6 +389,38 @@ type SidebarThreadDropPlan =
       readonly unsnooze: boolean;
     }
   | { readonly kind: "settle" };
+
+/**
+ * The threads a drop touches and the order keys it writes. Look rows up among every listed
+ * thread: a collapsed shelf hides rows whose keys the new order still has to materialize.
+ */
+export function resolveSidebarDropWrites<T>(input: {
+  readonly plan: Exclude<SidebarThreadDropPlan, { kind: "none" }>;
+  readonly activeKey: string;
+  readonly threadByKey: ReadonlyMap<string, T>;
+}): {
+  readonly touched: readonly T[];
+  readonly writes: ReadonlyArray<{ readonly thread: T; readonly orderKey: string }>;
+} {
+  const { plan, activeKey, threadByKey } = input;
+  const keyWrites =
+    plan.kind === "pin"
+      ? plan.extraAssignments
+      : plan.kind === "reorder-pinned" || plan.kind === "move-active"
+        ? plan.assignments
+        : [];
+  const touchedKeys = new Set([activeKey, ...keyWrites.map(({ id }) => id)]);
+  return {
+    touched: [...touchedKeys].flatMap((key) => {
+      const thread = threadByKey.get(key);
+      return thread === undefined ? [] : [thread];
+    }),
+    writes: keyWrites.flatMap(({ id, orderKey }) => {
+      const thread = threadByKey.get(id);
+      return thread === undefined ? [] : [{ thread, orderKey }];
+    }),
+  };
+}
 
 export type SidebarDropVerb = "pin" | "unpin" | "settle" | "unsettle" | "wake";
 

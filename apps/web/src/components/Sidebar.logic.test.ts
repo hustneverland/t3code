@@ -28,6 +28,7 @@ import {
   shouldShowThreadUnreadDot,
   sortInboxThreadsByReturn,
   resolveSidebarDropTarget,
+  resolveSidebarDropWrites,
   fillCollapsedDropOrder,
   sidebarMarkerId,
   planSidebarThreadDrop,
@@ -1300,6 +1301,60 @@ describe("Working shelf (beta)", () => {
           activeKeysById: new Map(),
         }),
       ).toMatchObject({ kind: "pin", order: ["a2", "p1", "p2"] });
+    });
+
+    it("saves the hidden pinned rows' keys too, so a reload keeps the order shown at drop", () => {
+      // A and B are pinned without keys, newest first. B is open, so collapsed Pinned lists only B.
+      const pinned = [
+        { id: "A", createdAt: "2026-03-09T12:00:00.000Z", pinOrderKey: null as string | null },
+        { id: "B", createdAt: "2026-03-09T08:00:00.000Z", pinOrderKey: null as string | null },
+      ];
+      const x = { id: "X", createdAt: "2026-03-09T10:00:00.000Z", pinOrderKey: null };
+      const visible: readonly SidebarListItem[] = [
+        marker("pinned-header"),
+        row("B", "pinned"),
+        marker("pinned-divider"),
+        row("X", "active"),
+        marker("settled-header"),
+      ];
+      const pinnedKeys = sortPinnedThreadsForSidebar(pinned).map((thread) => thread.id);
+      expect(pinnedKeys).toEqual(["A", "B"]);
+      const target = resolveSidebarDropTarget(visible, "X", "B")!;
+      const filled = {
+        ...target,
+        pinnedOrder: fillCollapsedDropOrder(target.pinnedOrder, pinnedKeys, "X"),
+      };
+      expect(filled.pinnedOrder).toEqual(["A", "X", "B"]);
+      const plan = planSidebarThreadDrop({
+        activeKey: "X",
+        activeSection: "active",
+        target: filled,
+        pinnedOrder: pinnedKeys,
+        pinnedKeysById: new Map(pinned.map((thread) => [thread.id, thread.pinOrderKey])),
+        reorderableKeys: new Set(["A", "B", "X"]),
+        activeOrder: ["X"],
+        activeKeysById: new Map(),
+      });
+      if (plan.kind !== "pin") throw new Error(`expected a pin, got ${plan.kind}`);
+      const everyThread = new Map([...pinned, x].map((thread) => [thread.id, thread]));
+      const { touched, writes } = resolveSidebarDropWrites({
+        plan,
+        activeKey: "X",
+        threadByKey: everyThread,
+      });
+      expect(touched.map((thread) => thread.id).toSorted()).toEqual(["A", "B", "X"]);
+      expect(writes.map(({ thread }) => thread.id)).toContain("A");
+
+      // Save what the drop writes, then reload: the hidden A keeps its place above X.
+      const saved = new Map(writes.map(({ thread, orderKey }) => [thread.id, orderKey]));
+      const reloaded = sortPinnedThreadsForSidebar([
+        ...pinned.map((thread) => ({
+          ...thread,
+          pinOrderKey: saved.get(thread.id) ?? thread.pinOrderKey,
+        })),
+        { ...x, pinOrderKey: plan.orderKey ?? null },
+      ]);
+      expect(reloaded.map((thread) => thread.id)).toEqual(["A", "X", "B"]);
     });
 
     it("keeps a drop beside the open thread a collapsed shelf still lists", () => {
