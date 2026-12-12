@@ -1,6 +1,6 @@
 import { Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
-import { AccessibilityInfo, AppState } from "react-native";
+import { AccessibilityInfo, AppState, Platform } from "react-native";
 
 type Listener = () => void;
 
@@ -31,8 +31,27 @@ export function useAppActive(): boolean {
  * looking, such as reporting a thread visit.
  */
 export const appActiveAtom = Atom.make((get) => {
-  get.addFinalizer(subscribeAppState(() => get.setSelf(isAppActive())));
-  return isAppActive();
+  // Android keeps reporting "active" under the notification shade. A focus event may
+  // precede the app's return from the background, so neither signal alone implies a visit.
+  let focused = true;
+  const visible = () => focused && isAppActive();
+  const update = () => get.setSelf(visible());
+  get.addFinalizer(subscribeAppState(update));
+  if (Platform.OS === "android") {
+    const blur = AppState.addEventListener("blur", () => {
+      focused = false;
+      update();
+    });
+    const focus = AppState.addEventListener("focus", () => {
+      focused = true;
+      update();
+    });
+    get.addFinalizer(() => {
+      blur.remove();
+      focus.remove();
+    });
+  }
+  return visible();
 }).pipe(Atom.withLabel("mobile-app-active"));
 
 function isAppForeground(): boolean {

@@ -6,14 +6,21 @@ const native = vi.hoisted(() => ({
   listeners: new Set<(enabled: boolean) => void>(),
   appState: "active",
   appStateListeners: new Set<(state: string) => void>(),
+  windowListeners: new Map<string, () => void>(),
+  platform: { OS: "ios" },
 }));
 
 vi.mock("react-native", () => ({
+  Platform: native.platform,
   AppState: {
     get currentState() {
       return native.appState;
     },
-    addEventListener: (_event: string, listener: (state: string) => void) => {
+    addEventListener: (event: string, listener: (state: string) => void) => {
+      if (event !== "change") {
+        native.windowListeners.set(event, () => listener(native.appState));
+        return { remove: () => native.windowListeners.delete(event) };
+      }
       native.appStateListeners.add(listener);
       return { remove: () => native.appStateListeners.delete(listener) };
     },
@@ -51,6 +58,32 @@ describe("appActiveAtom", () => {
     expect(registry.get(appActiveAtom)).toBe(true);
 
     registry.dispose();
+    expect(native.appStateListeners.size).toBe(0);
+  });
+
+  it("does not count the Android notification shade or a focus event while locked as viewing", () => {
+    native.platform.OS = "android";
+    native.appState = "active";
+    const registry = AtomRegistry.make();
+    try {
+      registry.mount(appActiveAtom);
+      native.windowListeners.get("blur")?.();
+      expect(registry.get(appActiveAtom)).toBe(false);
+      setAppState("active");
+      expect(registry.get(appActiveAtom)).toBe(false);
+      native.windowListeners.get("focus")?.();
+      expect(registry.get(appActiveAtom)).toBe(true);
+      setAppState("background");
+      native.windowListeners.get("blur")?.();
+      native.windowListeners.get("focus")?.();
+      expect(registry.get(appActiveAtom)).toBe(false);
+      setAppState("active");
+      expect(registry.get(appActiveAtom)).toBe(true);
+    } finally {
+      registry.dispose();
+      native.platform.OS = "ios";
+    }
+    expect(native.windowListeners.size).toBe(0);
     expect(native.appStateListeners.size).toBe(0);
   });
 });
