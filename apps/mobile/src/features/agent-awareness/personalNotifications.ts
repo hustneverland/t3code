@@ -27,6 +27,7 @@ interface PersonalNotifications {
     token: string,
     scheme: string,
     enable: boolean,
+    dpop: boolean,
   ): Promise<boolean>;
   clearPersonal(environmentId: EnvironmentId): Promise<void>;
 }
@@ -52,15 +53,14 @@ export function subscribePersonalStatus(onChange: () => void) {
   return () => subscription?.remove();
 }
 
-export function canReceivePersonalNotifications(
-  connection: SavedRemoteConnection | undefined,
-): connection is SavedRemoteConnection & { readonly bearerToken: string } {
-  if (
-    !connection?.bearerToken ||
-    connection.authenticationMethod !== "bearer" ||
-    connection.relayManaged
-  )
-    return false;
+function directToken(connection: SavedRemoteConnection) {
+  if (connection.relayManaged) return null;
+  if (connection.authenticationMethod === "dpop") return connection.dpopAccessToken;
+  return connection.authenticationMethod === "bearer" ? connection.bearerToken : null;
+}
+
+export function canReceivePersonalNotifications(connection: SavedRemoteConnection | undefined) {
+  if (!connection || !directToken(connection)) return false;
   try {
     const url = new URL(connection.httpBaseUrl);
     return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash;
@@ -80,13 +80,16 @@ function enabledConnection(environmentId: EnvironmentId) {
 async function configurePersonal(environmentId: EnvironmentId, enable: boolean) {
   const connection = enabledConnection(environmentId);
   if (!native || !connection || !canReceivePersonalNotifications(connection)) return false;
+  const token = directToken(connection);
+  if (!token) return false;
   const scheme = Constants.expoConfig?.scheme;
   return native.configurePersonal(
     environmentId,
-    connection.httpBaseUrl,
-    connection.bearerToken,
+    new URL(connection.httpBaseUrl).href.replace(/\/$/, ""),
+    token,
     (Array.isArray(scheme) ? scheme[0] : scheme) ?? "t3code",
     enable,
+    connection.authenticationMethod === "dpop",
   );
 }
 
@@ -113,11 +116,11 @@ export function installPersonalNotifications() {
     if (
       connection === null ||
       connection?.relayManaged ||
-      (connection?.bearerToken && !canReceivePersonalNotifications(connection))
+      (connection && directToken(connection) && !canReceivePersonalNotifications(connection))
     ) {
       await native?.clearPersonal(selected);
     } else if (isAppActive() && canReceivePersonalNotifications(connection)) {
-      // A reconnect may replace the bearer. A temporarily unprepared connection is still paired.
+      // A reconnect may replace the access token. A temporarily unprepared connection is still paired.
       await configurePersonal(selected, false);
     }
   };

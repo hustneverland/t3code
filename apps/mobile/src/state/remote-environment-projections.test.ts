@@ -77,6 +77,35 @@ function makeHarness() {
 }
 
 describe("remote environment projections", () => {
+  it("exposes direct DPoP only on the prepared route that owns the credential", () => {
+    const harness = makeHarness();
+    const route = prepared(ENVIRONMENT_ID, "mac", "unused");
+    const saved = harness.projections.savedConnectionAtom(ENVIRONMENT_ID);
+    const load = (httpBaseUrl: string) => {
+      harness.registry.set(
+        harness.preparedConnectionAtom(ENVIRONMENT_ID),
+        Option.some({
+          ...route,
+          httpAuthorization: {
+            _tag: "Dpop",
+            accessToken: "key-bound",
+            expiresAtEpochMs: 100_000,
+            directConnection: { connectionId: "mac", httpBaseUrl },
+          },
+        }),
+      );
+      return harness.registry.get(saved);
+    };
+    const direct = load(route.httpBaseUrl);
+    expect(direct).toMatchObject({
+      authenticationMethod: "dpop",
+      dpopAccessToken: "key-bound",
+      bearerToken: null,
+    });
+    expect(direct?.relayManaged).toBeUndefined();
+    expect(load("https://other.example.test")?.dpopAccessToken).toBeUndefined();
+  });
+
   it("shares each environment projection and invalidates only changed inputs", () => {
     const harness = makeHarness();
     const firstConsumer = Atom.make((get) =>

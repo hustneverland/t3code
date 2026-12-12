@@ -97,6 +97,7 @@ describe("direct notifications", () => {
       "test-only",
       "t3code",
       true,
+      false,
     );
     await setPersonalNotifications(id, false);
     expect(state.clear).toHaveBeenCalledWith(id);
@@ -120,6 +121,7 @@ describe("direct notifications", () => {
       "rotated",
       "t3code",
       false,
+      false,
     );
     state.enabled = false;
     state.update();
@@ -134,5 +136,39 @@ describe("direct notifications", () => {
     });
     expect(await setPersonalNotifications(id, true)).toBe(false);
     expect(state.clear).toHaveBeenCalledExactlyOnceWith(id);
+  });
+
+  it("uses a direct key-bound session without ever downgrading it to bearer", async () => {
+    state.connection = {
+      ...connection,
+      authenticationMethod: "dpop",
+      bearerToken: null,
+      dpopAccessToken: "bound",
+    };
+    expect(await setPersonalNotifications(id, true)).toBe(true);
+    expect(state.configure).toHaveBeenCalledExactlyOnceWith(
+      id,
+      connection.httpBaseUrl,
+      "bound",
+      "t3code",
+      true,
+      true,
+    );
+    state.connection = { ...state.connection, relayManaged: true };
+    expect(await setPersonalNotifications(id, true)).toBe(false);
+    expect(state.configure).toHaveBeenCalledTimes(1);
+  });
+
+  it("normalizes the origin before the native signer binds its request URL", async () => {
+    state.connection = { ...connection, httpBaseUrl: "https://MAC.example.test:443/a/../host/" };
+    expect(await setPersonalNotifications(id, true)).toBe(true);
+    expect(state.configure).toHaveBeenCalledWith(
+      id,
+      "https://mac.example.test/host",
+      "test-only",
+      "t3code",
+      true,
+      false,
+    );
   });
 });

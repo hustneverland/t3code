@@ -179,6 +179,7 @@
         "@expo/ui",
         "expo-ui",
         "expo-notifications",
+        "expo-secure-store",
         "react-native-screens",
         "react-native-reanimated",
         "@react-native-menu/menu",

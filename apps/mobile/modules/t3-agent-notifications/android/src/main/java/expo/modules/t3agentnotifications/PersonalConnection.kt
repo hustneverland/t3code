@@ -16,7 +16,8 @@ internal class PersonalConnection(
   val environmentId: String,
   baseUrl: String,
   val token: String,
-  val scheme: String
+  val scheme: String,
+  val dpop: Boolean = false
 ) {
   val baseUrl = baseUrl.trimEnd('/')
 
@@ -29,13 +30,15 @@ internal class PersonalConnection(
   }
 
   fun matches(other: PersonalConnection) =
-    environmentId == other.environmentId && baseUrl == other.baseUrl && token == other.token && scheme == other.scheme
+    environmentId == other.environmentId && baseUrl == other.baseUrl && token == other.token &&
+      scheme == other.scheme && dpop == other.dpop
 
   fun seal(): String {
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(Cipher.ENCRYPT_MODE, key() ?: createKey())
     val json = JSONObject()
       .put("environment", environmentId).put("base", baseUrl).put("token", token).put("scheme", scheme)
+      .put("dpop", dpop)
     return Base64.encodeToString(cipher.iv + cipher.doFinal(json.toString().toByteArray()), Base64.NO_WRAP)
   }
 
@@ -62,7 +65,8 @@ internal class PersonalConnection(
         json.getString("environment"),
         json.getString("base"),
         json.getString("token"),
-        json.getString("scheme")
+        json.getString("scheme"),
+        json.optBoolean("dpop", false)
       )
     }
   }

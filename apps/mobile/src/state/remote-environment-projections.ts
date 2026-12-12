@@ -56,6 +56,8 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
       const relayManaged = prepared
         ? prepared.target._tag === "RelayConnectionTarget"
         : presentation.entry.target._tag === "RelayConnectionTarget";
+      const dpop = authorization?._tag === "Dpop" ? authorization : null;
+      const directDpop = dpop?.directConnection?.httpBaseUrl === httpBaseUrl;
 
       previousEntry = presentation.entry;
       previousPrepared = prepared;
@@ -67,15 +69,9 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
         httpBaseUrl,
         wsBaseUrl,
         bearerToken: authorization?._tag === "Bearer" ? authorization.token : null,
-        ...(relayManaged
-          ? {
-              authenticationMethod: "dpop" as const,
-              relayManaged: true as const,
-              ...(authorization?._tag === "Dpop"
-                ? { dpopAccessToken: authorization.accessToken }
-                : {}),
-            }
-          : { authenticationMethod: "bearer" as const }),
+        authenticationMethod: relayManaged || dpop ? "dpop" : "bearer",
+        ...(relayManaged ? { relayManaged: true as const } : {}),
+        ...(dpop && (relayManaged || directDpop) ? { dpopAccessToken: dpop.accessToken } : {}),
       };
       return previous;
     }).pipe(Atom.withLabel(`mobile:saved-connection:${environmentId}`));

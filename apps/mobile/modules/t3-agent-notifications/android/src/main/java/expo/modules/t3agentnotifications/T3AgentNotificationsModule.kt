@@ -29,10 +29,11 @@ class T3AgentNotificationsModule : Module() {
         baseUrl: String,
         token: String,
         scheme: String,
-        enable: Boolean
+        enable: Boolean,
+        dpop: Boolean
       ->
       val context = appContext.reactContext ?: return@AsyncFunction false
-      PersonalMessaging.configure(context, PersonalConnection(environmentId, baseUrl, token, scheme), enable)
+      PersonalMessaging.configure(context, PersonalConnection(environmentId, baseUrl, token, scheme, dpop), enable)
     }
 
     AsyncFunction("clearPersonal") { environmentId: String ->
