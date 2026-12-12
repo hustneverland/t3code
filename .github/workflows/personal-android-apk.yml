@@ -113,24 +113,17 @@ jobs:
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/notification-tests.log"
-          report_failure() {
-            # This step runs before signing. Keep credential-bearing build logs out of annotations.
-            grep -E '^(e: |.* FAILED$|Cannot locate|Execution failed|Could not |Task .* not found|> | +[^ ]*(Error|Exception)|[0-9]+ tests completed)' "$log" \
-              | grep -Ev '^> (Task |Configure project |Run with |Get more help)' | sed -n '1,15p' | cut -c1-400 \
+          if ! ./gradlew --no-daemon --console=plain :t3-agent-notifications:testDebugUnitTest \
+            --tests 'expo.modules.t3agentnotifications.Personal*Test' \
+            "-PreactNativeArchitectures=${ABI}" \
+            "-Dorg.gradle.java.installations.paths=${JAVA_HOME_21_X64}" 2>&1 | tee "$log"; then
+            # This step runs before signing. Show the nested cause as well as the failed task.
+            awk '/^\* What went wrong:/ {cause=1; next} /^\* Try:/ {cause=0}
+                 cause || /^e: | FAILED$|^ +[^ ]*(Error|Exception)|tests completed/ {print}' "$log" \
+              | sed -n '1,25p' | cut -c1-450 \
               | while IFS= read -r line; do echo "::error title=Android notification tests::${line//%/%25}"; done
             exit 1
-          }
-          gradle=(./gradlew --console=plain "-PreactNativeArchitectures=${ABI}" "-Dorg.gradle.java.installations.paths=${JAVA_HOME_21_X64}")
-          module=:t3-agent-notifications
-          "${gradle[@]}" "$module:tasks" --all 2>&1 | tee "$log" || report_failure
-          # Android library variants may only register host tests for the debug build.
-          task=$(awk '$1 ~ /^test(Debug|Release)UnitTest$/ {print $1}' "$log" | sort -r | head -1)
-          if [ -z "$task" ]; then
-            echo "::error::No Android unit test task found for $module"
-            grep -Ei '^(test|[a-z]+.*unitTest)' "$log" | sed -n '1,15p' | while read -r line; do echo "::error::$line"; done
-            exit 1
           fi
-          "${gradle[@]}" "$module:$task" --tests 'expo.modules.t3agentnotifications.Personal*Test' 2>&1 | tee "$log" || report_failure
 
       - name: Build release APK
         working-directory: apps/mobile/android
