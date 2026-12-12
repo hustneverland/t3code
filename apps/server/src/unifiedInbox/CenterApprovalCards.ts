@@ -45,6 +45,45 @@ const CenterCardRow = Schema.Struct({
 const CenterCardsResponse = Schema.Struct({ items: Schema.Array(CenterCardRow) });
 const decodeCardsResponse = HttpClientResponse.schemaBodyJson(CenterCardsResponse);
 
+// Every version one inbox item's approval has had, whatever its state. Only what says whether
+// and when the latest one ended is kept; titles and choices stay with the pending list.
+const CenterVersionRow = Schema.Struct({
+  card_id: Schema.String,
+  inbox_id: Schema.Int,
+  status: Schema.String,
+  decision_note: Schema.optional(Schema.NullOr(Schema.String)),
+  decided_at: Schema.optional(Schema.NullOr(Schema.String)),
+  created_at: Schema.String,
+  updated_at: Schema.String,
+});
+const CenterVersionsResponse = Schema.Struct({
+  ok: Schema.optional(Schema.Boolean),
+  items: Schema.Array(CenterVersionRow),
+});
+const decodeVersionsResponse = HttpClientResponse.schemaBodyJson(CenterVersionsResponse);
+
+/** One approval version as the center recorded it. Times are UTC ISO, or null if unreadable. */
+export interface CenterApprovalVersion {
+  readonly cardId: string;
+  readonly inboxId: number;
+  /** `pending`, `decided`, `expired` or `cancelled`; anything else is passed on as is. */
+  readonly status: string;
+  readonly decisionNote: string;
+  readonly createdAt: string | null;
+  readonly updatedAt: string | null;
+  readonly decidedAt: string | null;
+}
+
+export type CenterApprovalHistory =
+  | { readonly _tag: "Unconfigured" }
+  | { readonly _tag: "Failed" }
+  /** `limit` is the page size asked for: a full page may not hold every version. */
+  | {
+      readonly _tag: "Read";
+      readonly versions: ReadonlyArray<CenterApprovalVersion>;
+      readonly limit: number;
+    };
+
 function isoOrNull(value: string): string | null {
   return Option.match(DateTime.make(value), {
     onNone: () => null,
@@ -88,6 +127,11 @@ export class CenterApprovalCards extends Context.Service<
     /** Asks the center once now; the loop calls it, and tests call it instead of waiting. */
     readonly refresh: Effect.Effect<void>;
     readonly streamChanges: Stream.Stream<CenterApprovalCardsState>;
+    /**
+     * Every approval version of one inbox item, read once with the same address, token and
+     * limits as the pending list. Never fails: an error comes back as `Failed`.
+     */
+    readonly readHistory: (inboxId: number) => Effect.Effect<CenterApprovalHistory>;
   }
 >()("t3/unifiedInbox/CenterApprovalCards") {}
 
@@ -132,28 +176,39 @@ const make = Effect.gen(function* () {
     if (changed) yield* PubSub.publish(changes, next);
   });
 
-  const refreshLock = yield* Semaphore.make(1);
-  const refresh = Effect.gen(function* () {
-    const center = yield* readCenter;
-    if (center === null) return yield* publish(UNCONFIGURED);
-    const now = DateTime.formatIso(yield* DateTime.now);
-    // GET only. Deciding a card is DingTalk's job; this server holds no credential that may.
-    const result = yield* http
+  // GET only. Deciding a card is DingTalk's job; this server holds no credential that may.
+  const getCards = <A, E>(
+    center: { readonly url: URL; readonly token: string },
+    params: Record<string, string>,
+    decode: (response: HttpClientResponse.HttpClientResponse) => Effect.Effect<A, E>,
+  ) =>
+    http
       .execute(
         HttpClientRequest.get(center.url).pipe(
-          HttpClientRequest.setUrlParams({ status: "pending", limit: String(PAGE_LIMIT) }),
+          HttpClientRequest.setUrlParams(params),
           HttpClientRequest.setHeader("Accept", "application/json"),
           HttpClientRequest.setHeader("Authorization", `Bearer ${center.token}`),
         ),
       )
       .pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap(decodeCardsResponse),
+        Effect.flatMap(decode),
         // A redirect would carry the token to another host.
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.timeout(READ_TIMEOUT),
         Effect.result,
       );
+
+  const refreshLock = yield* Semaphore.make(1);
+  const refresh = Effect.gen(function* () {
+    const center = yield* readCenter;
+    if (center === null) return yield* publish(UNCONFIGURED);
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const result = yield* getCards(
+      center,
+      { status: "pending", limit: String(PAGE_LIMIT) },
+      decodeCardsResponse,
+    );
     const previous = yield* Ref.get(stateRef);
     if (result._tag === "Failure") {
       // The cause can hold the request, and with it the token: log only that it failed.
@@ -172,6 +227,44 @@ const make = Effect.gen(function* () {
     });
   }).pipe(refreshLock.withPermits(1), Effect.withSpan("CenterApprovalCards.refresh"));
 
+  const readHistory = Effect.fn("CenterApprovalCards.readHistory")(
+    function* (inboxId: number) {
+      const center = yield* readCenter;
+      if (center === null) return { _tag: "Unconfigured" } as const;
+      const result = yield* getCards(
+        center,
+        { status: "all", inbox_id: String(inboxId), limit: String(PAGE_LIMIT) },
+        decodeVersionsResponse,
+      );
+      if (result._tag === "Failure" || result.success.ok === false) {
+        // As for the pending list: the cause can hold the token.
+        yield* Effect.logDebug("center approval history read failed", {
+          reason: result._tag === "Failure" ? result.failure._tag : "not_ok",
+        });
+        return { _tag: "Failed" } as const;
+      }
+      return {
+        _tag: "Read",
+        limit: PAGE_LIMIT,
+        versions: result.success.items.map((row): CenterApprovalVersion => ({
+          cardId: row.card_id,
+          inboxId: row.inbox_id,
+          status: row.status,
+          decisionNote: row.decision_note ?? "",
+          createdAt: isoOrNull(row.created_at),
+          updatedAt: isoOrNull(row.updated_at),
+          decidedAt: row.decided_at == null ? null : isoOrNull(row.decided_at),
+        })),
+      } as const;
+    },
+    // A defect can hold the request too: report it as a failed read, without its cause.
+    Effect.catchCause(() =>
+      Effect.logDebug("center approval history read failed", { reason: "defect" }).pipe(
+        Effect.as({ _tag: "Failed" } as const),
+      ),
+    ),
+  );
+
   yield* Effect.forever(
     refresh.pipe(Effect.ignoreCause({ log: true }), Effect.andThen(Effect.sleep(POLL_INTERVAL))),
   ).pipe(Effect.forkScoped);
@@ -179,6 +272,7 @@ const make = Effect.gen(function* () {
   return CenterApprovalCards.of({
     current: Ref.get(stateRef),
     refresh,
+    readHistory,
     streamChanges: Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(changes);

@@ -144,6 +144,7 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as CenterApprovalCards from "./unifiedInbox/CenterApprovalCards.ts";
+import * as CenterDecisionSync from "./unifiedInbox/CenterDecisionSync.ts";
 import * as DecisionRequests from "./unifiedInbox/DecisionRequests.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
@@ -790,6 +791,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* (yield* DecisionRequests.DecisionRequests).start();
     }),
   ),
+  // Takes down requests linked to center items the center already ended.
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* CenterDecisionSync.CenterDecisionSync).start();
+    }),
+  ).pipe(Layer.provide(CenterDecisionSync.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();

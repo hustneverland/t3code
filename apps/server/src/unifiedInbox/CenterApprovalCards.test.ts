@@ -226,6 +226,83 @@ describe("CenterApprovalCards", () => {
     ),
   );
 
+  it.effect("reads one item's whole history with the same GET and token", () =>
+    withService(
+      cards([
+        card({
+          status: "decided",
+          decision_note: "",
+          decided_at: "2026-12-12T03:45:00.123456+00:00",
+          updated_at: "2026-12-12T03:45:00.123456+00:00",
+        }),
+        card({
+          card_id: "ac-3868-old",
+          status: "cancelled",
+          decision_note: "superseded_by_new_spec",
+          decided_at: null,
+          updated_at: "2026-12-12T03:41:00+00:00",
+        }),
+      ]),
+      (service, harness) =>
+        Effect.gen(function* () {
+          const before = harness.requests.length;
+          const history = yield* service.readHistory(3868);
+          assert.deepStrictEqual(history, {
+            _tag: "Read",
+            limit: 100,
+            versions: [
+              {
+                cardId: "ac-3868-aaaa",
+                inboxId: 3868,
+                status: "decided",
+                decisionNote: "",
+                createdAt: "2026-12-12T03:41:00.000Z",
+                updatedAt: "2026-12-12T03:45:00.123Z",
+                decidedAt: "2026-12-12T03:45:00.123Z",
+              },
+              {
+                cardId: "ac-3868-old",
+                inboxId: 3868,
+                status: "cancelled",
+                decisionNote: "superseded_by_new_spec",
+                createdAt: "2026-12-12T03:41:00.000Z",
+                updatedAt: "2026-12-12T03:41:00.000Z",
+                decidedAt: null,
+              },
+            ],
+          });
+          assert.deepStrictEqual(harness.requests.slice(before), [
+            {
+              method: "GET",
+              url: "https://center.example.test:8443/v1/approval-cards?status=all&inbox_id=3868&limit=100",
+              sentTestToken: true,
+            },
+          ]);
+        }),
+    ),
+  );
+
+  it.effect("reports a failed history read, and never its cause", () =>
+    withService(cards([]), (service, harness) =>
+      Effect.gen(function* () {
+        harness.answer = () => Effect.succeed(new Response("down", { status: 503 }));
+        assert.deepStrictEqual(yield* service.readHistory(3868), { _tag: "Failed" });
+        harness.answer = () => Effect.succeed(Response.json({ ok: false, items: [] }));
+        assert.deepStrictEqual(yield* service.readHistory(3868), { _tag: "Failed" });
+        harness.answer = () =>
+          Effect.succeed(Response.json({ ok: true, items: [{ inbox_id: 1 }] }));
+        assert.deepStrictEqual(yield* service.readHistory(3868), { _tag: "Failed" });
+        harness.answer = () => Effect.die(new Error("transport broke"));
+        assert.deepStrictEqual(yield* service.readHistory(3868), { _tag: "Failed" });
+        harness.answer = () => Effect.never;
+        const slow = yield* Effect.forkChild(service.readHistory(3868));
+        yield* Queue.take(harness.asked);
+        yield* TestClock.adjust("3 seconds");
+        assert.deepStrictEqual(yield* Fiber.join(slow), { _tag: "Failed" });
+      }),
+    ),
+  );
+
   it.effect("stays off, and asks nobody, without a center address or a token", () =>
     withService(
       cards([card()]),
@@ -236,6 +313,7 @@ describe("CenterApprovalCards", () => {
             cards: [],
             sync: { configured: false, syncedAt: null, failing: false },
           });
+          assert.deepStrictEqual(yield* service.readHistory(3868), { _tag: "Unconfigured" });
           assert.deepStrictEqual(harness.requests, []);
         }),
       { env: { DUTY_CENTER_URL: "https://center.example.test:8443" } },

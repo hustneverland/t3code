@@ -137,6 +137,16 @@ export class DecisionRequests extends Context.Service<
       readonly id: DecisionRequestId;
       readonly threadId: ThreadId;
     }) => Effect.Effect<void, DecisionRequestNotOpenError | DecisionRequestStorageError>;
+    /**
+     * Withdraws, as an agent would, the listed open requests that carry `externalRef` and were
+     * raised before `settledBefore`, the time the center ended that decision. A request raised
+     * later may ask about a newer version of the same item, so it stays. Returns the ids withdrawn.
+     */
+    readonly withdrawSettledElsewhere: (input: {
+      readonly ids: ReadonlyArray<DecisionRequestId>;
+      readonly externalRef: string;
+      readonly settledBefore: string;
+    }) => Effect.Effect<ReadonlyArray<DecisionRequestId>, DecisionRequestStorageError>;
     readonly listOpen: Effect.Effect<ReadonlyArray<DecisionRequest>, DecisionRequestStorageError>;
     readonly streamOpen: Stream.Stream<ReadonlyArray<DecisionRequest>, DecisionRequestStorageError>;
     /** Resolves what a committed event settles; the reactor feeds it every domain event. */
@@ -293,6 +303,27 @@ const make = Effect.gen(function* () {
       yield* notifyChanged;
     },
   );
+
+  const withdrawSettledElsewhere: DecisionRequests["Service"]["withdrawSettledElsewhere"] =
+    Effect.fn("DecisionRequests.withdrawSettledElsewhere")(function* (input) {
+      if (input.ids.length === 0) return [];
+      const resolvedAt = yield* nowIso;
+      const withdrawn = yield* sql<{ readonly id: string }>`
+        UPDATE xingye_decision_requests
+        SET resolved_at = ${resolvedAt}, resolution = 'withdrawn'
+        WHERE id IN ${sql.in(input.ids)}
+          AND external_ref = ${input.externalRef}
+          AND resolved_at IS NULL
+          AND created_at < ${input.settledBefore}
+        RETURNING id
+      `.pipe(
+        Effect.mapError(
+          (cause) => new DecisionRequestStorageError({ operation: "withdraw", cause }),
+        ),
+      );
+      if (withdrawn.length > 0) yield* notifyChanged;
+      return withdrawn.map((row) => DecisionRequestId.make(row.id));
+    });
 
   const resolveByThread = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -478,6 +509,7 @@ const make = Effect.gen(function* () {
   return DecisionRequests.of({
     create,
     withdraw,
+    withdrawSettledElsewhere,
     listOpen,
     streamOpen: Stream.unwrap(
       Effect.gen(function* () {
