@@ -4,6 +4,7 @@ import {
   DecisionRequestId,
   EventId,
   MessageId,
+  ScheduledTaskId,
   type OrchestrationV2DomainEvent,
   ThreadId,
   decisionCardMessageId,
@@ -89,6 +90,7 @@ const userMessage = (input: {
   readonly createdAt?: DateTime.Utc;
   readonly text?: string;
   readonly idleCompaction?: "onReturn";
+  readonly scheduledTaskId?: ScheduledTaskId;
 }): Effect.Effect<OrchestrationV2DomainEvent> =>
   Effect.gen(function* () {
     const now = input.createdAt ?? (yield* DateTime.now);
@@ -113,6 +115,7 @@ const userMessage = (input: {
         createdAt: now,
         updatedAt: now,
         ...(input.idleCompaction === undefined ? {} : { idleCompaction: input.idleCompaction }),
+        scheduledTaskId: input.scheduledTaskId,
       },
     } satisfies OrchestrationV2DomainEvent;
   });
@@ -179,12 +182,48 @@ describe("DecisionRequests", () => {
       }),
     );
 
-    it.effect("shows a subagent's request under its root thread", () =>
+    it.effect("routes nested subagents to the visible fork that dispatched them", () =>
       Effect.gen(function* () {
-        yield* insertThread(SUBAGENT, { relationshipToParent: "subagent", rootThreadId: OWNER });
+        const fork = ThreadId.make("thread-fork");
+        const child = ThreadId.make("thread-child");
+        yield* insertThread(fork, {
+          relationshipToParent: "fork",
+          parentThreadId: OWNER,
+          rootThreadId: OWNER,
+        });
+        yield* insertThread(child, {
+          relationshipToParent: "subagent",
+          parentThreadId: fork,
+          rootThreadId: OWNER,
+        });
+        yield* insertThread(SUBAGENT, {
+          relationshipToParent: "subagent",
+          parentThreadId: child,
+          rootThreadId: OWNER,
+        });
         const request = yield* ask({ threadId: SUBAGENT, title: "From the subagent" });
-        assert.strictEqual(request.threadId, OWNER);
+        assert.strictEqual(request.threadId, fork);
         assert.strictEqual(request.raisedByThreadId, SUBAGENT);
+        yield* handle(userMessage({ threadId: OWNER }));
+        assert.isNull((yield* storedResolution(request.id))?.resolution);
+        yield* handle(userMessage({ threadId: fork }));
+        assert.strictEqual((yield* storedResolution(request.id))?.resolution, "user_message");
+      }),
+    );
+
+    it.effect("refuses to send a request to a distant root when the parent chain is broken", () =>
+      Effect.gen(function* () {
+        const orphan = ThreadId.make("orphan");
+        const cycle = ThreadId.make("cycle");
+        for (const threadId of [orphan, cycle]) {
+          yield* insertThread(threadId, {
+            relationshipToParent: "subagent",
+            parentThreadId: threadId === orphan ? "missing" : cycle,
+            rootThreadId: OWNER,
+          });
+          const error = yield* Effect.flip(ask({ threadId }));
+          assert.strictEqual(error._tag, "DecisionRequestThreadNotFoundError");
+        }
       }),
     );
 
@@ -247,6 +286,7 @@ describe("DecisionRequests", () => {
 
         // An agent's message, a compaction sent for the user, and a streaming draft ask nothing.
         yield* handle(userMessage({ createdBy: "agent" }));
+        yield* handle(userMessage({ scheduledTaskId: ScheduledTaskId.make("daily") }));
         yield* handle(userMessage({ text: "/compact", idleCompaction: "onReturn" }));
         assert.sameMembers(yield* openIds, [first.id, second.id, elsewhere.id]);
 
@@ -362,16 +402,26 @@ describe("DecisionRequests", () => {
           WHERE thread_id = ${settledThread}
         `;
         const later = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 }));
-        const insertUserMessage = (threadId: ThreadId, messageId: string) => sql`
+        const insertUserMessage = (
+          threadId: ThreadId,
+          messageId: string,
+          scheduledTaskId?: string,
+        ) => sql`
           INSERT INTO orchestration_v2_projection_messages (
             message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at,
             payload_json
           )
           VALUES (
             ${messageId}, ${threadId}, NULL, NULL, 'user', 0, ${later}, ${later},
-            ${JSON.stringify({ createdBy: "user" })}
+            ${JSON.stringify({ createdBy: "user", scheduledTaskId })}
           )
         `;
+        yield* insertUserMessage(OWNER, "scheduled-while-down", "daily");
+        yield* insertUserMessage(
+          OWNER,
+          decisionCardMessageId("accept", open.id, "scheduled"),
+          "daily",
+        );
         yield* insertUserMessage(answeredThread, "message-while-down");
         yield* insertUserMessage(
           cardThread,

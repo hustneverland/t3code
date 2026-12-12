@@ -76,7 +76,7 @@ export class DecisionRequestStorageError extends Schema.TaggedError<DecisionRequ
 }
 
 export interface DecisionRequestCreateInput {
-  /** The thread asking. A subagent's request is shown under its root thread. */
+  /** The thread asking. Hidden children ask on their nearest listed ancestor. */
   readonly threadId: ThreadId;
   readonly title: string;
   readonly reason: string;
@@ -195,30 +195,30 @@ const make = Effect.gen(function* () {
       const stored = yield* sql
         .withTransaction(
           Effect.gen(function* () {
-            const threads = yield* sql<{
-              readonly thread_id: string;
-              readonly unlisted: number;
-              readonly root_thread_id: string | null;
-            }>`
-              SELECT
-                thread_id,
-                (
-                  json_extract(payload_json, '$.lineage.relationshipToParent') IS 'subagent'
-                  OR json_extract(payload_json, '$.lineage.sideChat') IS 1
-                ) AS unlisted,
-                json_extract(payload_json, '$.lineage.rootThreadId') AS root_thread_id
-              FROM orchestration_v2_projection_threads
-              WHERE thread_id = ${input.threadId} AND deleted_at IS NULL
+            // Stop at a visible fork even if its tree has an older root. UNION also stops
+            // a cycle; a hidden child with no reachable listed parent cannot ask elsewhere.
+            const [target] = yield* sql<{ readonly thread_id: string }>`
+              WITH RECURSIVE active AS NOT MATERIALIZED (
+                SELECT thread_id, json_extract(payload_json, '$.lineage.parentThreadId') AS parent_id,
+                  (json_extract(payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+                    OR json_extract(payload_json, '$.lineage.sideChat') IS 1
+                    OR json_extract(payload_json, '$.lineage.workflowStep') IS 1) AS hidden
+                FROM orchestration_v2_projection_threads
+                WHERE deleted_at IS NULL AND archived_at IS NULL
+                  AND json_extract(payload_json, '$.settledOverride') IS NOT 'settled'
+              ), ancestors AS (
+                SELECT * FROM active WHERE thread_id = ${input.threadId}
+                UNION
+                SELECT parent.* FROM ancestors child
+                JOIN active parent ON parent.thread_id = child.parent_id
+                WHERE child.hidden
+              )
+              SELECT thread_id FROM ancestors WHERE NOT hidden
             `;
-            const caller = threads[0];
-            if (caller === undefined) {
+            if (target === undefined) {
               return yield* new DecisionRequestThreadNotFoundError({ threadId: input.threadId });
             }
-            // The list shows only root threads, so a subagent's request shows under its root.
-            const threadId =
-              caller.unlisted === 1 && caller.root_thread_id !== null
-                ? caller.root_thread_id
-                : caller.thread_id;
+            const threadId = target.thread_id;
             const open = yield* sql<DecisionRequestRow>`
               SELECT id, thread_id, raised_by_thread_id, title, reason, category, recommendation,
                 options_json, external_ref, deadline_at, created_at
@@ -240,7 +240,7 @@ const make = Effect.gen(function* () {
             const row: DecisionRequestRow = {
               id: `dr-${yield* random.uuidV4()}`,
               thread_id: threadId,
-              raised_by_thread_id: caller.thread_id,
+              raised_by_thread_id: input.threadId,
               title,
               reason: input.reason.trim(),
               category: input.category,
@@ -351,6 +351,7 @@ const make = Effect.gen(function* () {
         if (
           message.role !== "user" ||
           message.createdBy !== "user" ||
+          message.scheduledTaskId !== undefined ||
           message.streaming ||
           idleCompactionOf(message) !== undefined
         ) {
@@ -410,13 +411,22 @@ const make = Effect.gen(function* () {
             )
           RETURNING id
         `;
+        // Scheduled prompts can carry their creator's user identity. They never answer a card.
+        const personalReply = sql`
+          message.thread_id = request.thread_id
+          AND message.created_at >= request.created_at
+          AND message.role = 'user' AND message.streaming = 0
+          AND json_extract(message.payload_json, '$.createdBy') = 'user'
+          AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+          AND json_extract(message.payload_json, '$.idleCompaction') IS NULL
+        `;
         const byCard = yield* sql<{ readonly id: string }>`
           UPDATE xingye_decision_requests AS request
           SET resolved_at = ${resolvedAt},
             resolution = CASE
               WHEN EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_messages message
-                WHERE message.thread_id = request.thread_id
+                WHERE ${personalReply}
                   AND message.message_id LIKE 'decision-accept:' || request.id || ':%'
               ) THEN 'accepted'
               ELSE 'replied'
@@ -424,7 +434,7 @@ const make = Effect.gen(function* () {
           WHERE request.resolved_at IS NULL
             AND EXISTS (
               SELECT 1 FROM orchestration_v2_projection_messages message
-              WHERE message.thread_id = request.thread_id
+              WHERE ${personalReply}
                 AND (
                   message.message_id LIKE 'decision-accept:' || request.id || ':%'
                   OR message.message_id LIKE 'decision-reply:' || request.id || ':%'
@@ -438,11 +448,7 @@ const make = Effect.gen(function* () {
           WHERE request.resolved_at IS NULL
             AND EXISTS (
               SELECT 1 FROM orchestration_v2_projection_messages message
-              WHERE message.thread_id = request.thread_id
-                AND message.created_at >= request.created_at
-                AND message.role = 'user'
-                AND json_extract(message.payload_json, '$.createdBy') = 'user'
-                AND json_extract(message.payload_json, '$.idleCompaction') IS NULL
+              WHERE ${personalReply}
                 AND message.message_id NOT LIKE 'decision-accept:%'
                 AND message.message_id NOT LIKE 'decision-reply:%'
             )
