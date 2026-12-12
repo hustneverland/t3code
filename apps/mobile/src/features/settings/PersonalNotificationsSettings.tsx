@@ -47,6 +47,7 @@ export function PersonalNotificationsSettings() {
     offline: gt`Connection lost. Reconnecting…`,
     unavailable: gt`Check that notifications are running on the computer.`,
     blocked: gt`Check notification and background permissions.`,
+    signerBlocked: gt`Cannot access the signing key. Unlock your phone and reopen the app.`,
     stopped: gt`Disconnected`,
     invalid: gt`Access expired. Reconnect and enable notifications again.`,
   };

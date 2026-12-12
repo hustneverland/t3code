@@ -80,6 +80,17 @@ class PersonalNotificationsTest : AgentNotificationsFixture() {
   }
 
   @Test
+  fun rapidSnapshotsShareTheSameBatchLimit() {
+    val alerts = PersonalAlerts(context)
+    alerts.prepareChannels()
+    alerts.reconcile(snapshot(event(first)), "t3code")
+    val ids = alerts.reconcile(snapshot(event(first), event(second)), "t3code")
+    assertEquals(setOf(first), alerts.confirmed(ids))
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+    assertEquals(ids, alerts.confirmed(ids))
+  }
+
+  @Test
   fun disabledOrDroppedNotificationsNeverAcknowledge() {
     val alerts = PersonalAlerts(context)
     alerts.prepareChannels()

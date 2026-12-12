@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 
@@ -105,6 +106,7 @@ internal class PersonalAlerts(private val context: Context) {
 
   private val handler = Handler(Looper.getMainLooper())
   private val pending = linkedMapOf<String, PersonalEvent>()
+  private var nextBatchAt = 0L
 
   fun stopPending() {
     handler.removeCallbacksAndMessages(null)
@@ -136,7 +138,13 @@ internal class PersonalAlerts(private val context: Context) {
   // A reconnect may deliver a full inbox at once. Leave room for the foreground
   // notification and discard queued work as soon as its snapshot is superseded.
   private fun postBatch(scheme: String, current: () -> Boolean) {
-    if (!current() || !permitted()) return
+    if (pending.isEmpty() || !current() || !permitted()) return
+    val now = SystemClock.elapsedRealtime()
+    if (now < nextBatchAt) {
+      scheduleBatch(scheme, current, nextBatchAt - now)
+      return
+    }
+    nextBatchAt = now + 1_000L
     val delivered = prefs.getStringSet("delivered", emptySet()).orEmpty().toMutableSet()
     for (event in pending.values.take(3)) {
       pending.remove(event.id)
@@ -154,15 +162,15 @@ internal class PersonalAlerts(private val context: Context) {
       delivered.add(event.id)
     }
     prefs.edit().putStringSet("delivered", delivered).apply()
-    if (pending.isNotEmpty()) {
-      handler.postDelayed({
-        synchronized(PersonalMessaging) {
-          if (current()) {
-            runCatching { postBatch(scheme, current) }.onFailure { stopPending() }
-          }
-        }
-      }, 1_000L)
-    }
+    if (pending.isNotEmpty()) scheduleBatch(scheme, current, 1_000L)
+  }
+
+  private fun scheduleBatch(scheme: String, current: () -> Boolean, delayMs: Long) {
+    handler.postDelayed({
+      synchronized(PersonalMessaging) {
+        runCatching { postBatch(scheme, current) }.onFailure { stopPending() }
+      }
+    }, delayMs)
   }
 
   private fun base(channel: String) = NotificationCompat.Builder(context, channel)

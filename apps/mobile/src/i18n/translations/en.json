@@ -9307,6 +9307,7 @@
   "ab81416e40784fa5": "Connection lost. Reconnecting…",
   "421d79fb562f14f1": "Check that notifications are running on the computer.",
   "61735b3089d5fdd0": "Check notification and background permissions.",
+  "b6b0372b8dec5054": "Cannot access the signing key. Unlock your phone and reopen the app.",
   "c4955b010c0c6a0a": "Disconnected",
   "221bedf21350270c": "Access expired. Reconnect and enable notifications again.",
   "454f7656edd90f01": "Notification permission needed",

@@ -11,7 +11,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.math.BigInteger
+import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.AlgorithmParameters
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33, 36], manifest = Config.NONE)
@@ -42,7 +50,18 @@ class PersonalDpopTest {
     assertEquals(Base64.encodeToString(digest, flags), claims.getString("ath"))
     val next = PersonalDpop.proof(key, "GET", endpoint, "sample").split('.')
     assertNotEquals(claims.getString("jti"), json(next[1]).getString("jti"))
-    assertEquals(64, Base64.decode(parts[2], flags).size)
+    val point = ECPoint(
+      BigInteger(1, Base64.decode(key.getString("x"), flags)),
+      BigInteger(1, Base64.decode(key.getString("y"), flags))
+    )
+    val curve = AlgorithmParameters.getInstance("EC").apply {
+      init(ECGenParameterSpec("secp256r1"))
+    }.getParameterSpec(ECParameterSpec::class.java)
+    val publicKey = KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(point, curve))
+    val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
+    verifier.initVerify(publicKey)
+    verifier.update((parts[0] + "." + parts[1]).toByteArray())
+    org.junit.Assert.assertTrue(verifier.verify(Base64.decode(parts[2], flags)))
   }
 
   @Test

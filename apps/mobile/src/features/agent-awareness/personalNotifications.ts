@@ -17,6 +17,7 @@ interface PersonalNotifications {
     | "connected"
     | "stopped"
     | "blocked"
+    | "signerBlocked"
     | "invalid"
     | "unavailable"
     | "offline";

@@ -36,6 +36,7 @@ internal class PersonalStream(private val context: Context) {
   ) {
     var retryMs = 1_000L
     var renewalNeeded = false
+    var retriedRenewal = false
     while (closed.count > 0L) {
       try {
         if (renewalNeeded) renew(connection)
@@ -45,18 +46,27 @@ internal class PersonalStream(private val context: Context) {
         checkResponse(request)
         if (request.contentType?.substringBefore(';') != "text/event-stream") throw Unavailable()
         renewalNeeded = false
+        retriedRenewal = false
         readEvents(connection, request, displayed) { snapshot ->
           retryMs = 1_000L
           receive(snapshot)
         }
         if (closed.count > 0L) disconnected("offline")
+      } catch (_: SignerUnavailable) {
+        // Retry after unlock or a foreground resume without discarding the paired session.
+        stopped("signerBlocked")
+        return
       } catch (_: ExpiredToken) {
-        if (!connection.dpop || renewalNeeded) {
+        if (!connection.dpop || retriedRenewal) {
           stopped("invalid")
           return
         }
-        renewalNeeded = true
-        continue
+        if (!renewalNeeded) {
+          renewalNeeded = true
+          continue
+        }
+        // Confirm a rejected renewal once after backoff before disabling delivery.
+        retriedRenewal = true
       } catch (_: Forbidden) {
         stopped("invalid")
         return
@@ -156,7 +166,12 @@ internal class PersonalStream(private val context: Context) {
       readTimeout = if (path == STREAM) 50_000 else 5_000
       if (connection.dpop) {
         val bound = token.takeUnless { path == TOKEN }
-        setRequestProperty("DPoP", PersonalDpop.proof(context, method, url.toExternalForm(), bound))
+        val proof = try {
+          PersonalDpop.proof(context, method, url.toExternalForm(), bound)
+        } catch (_: Exception) {
+          throw SignerUnavailable()
+        }
+        setRequestProperty("DPoP", proof)
         if (bound != null) setRequestProperty("Authorization", "DPoP $bound")
       } else {
         check(path != TOKEN)
@@ -176,6 +191,7 @@ internal class PersonalStream(private val context: Context) {
     }
   }
 
+  private class SignerUnavailable : IOException()
   private class ExpiredToken : IOException()
   private class Forbidden : IOException()
   private class ReceiptSuperseded : IOException()

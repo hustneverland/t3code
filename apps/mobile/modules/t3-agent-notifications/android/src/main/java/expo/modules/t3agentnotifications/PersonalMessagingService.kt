@@ -49,7 +49,7 @@ internal object PersonalMessaging {
       }
       return false
     }
-    if (current?.matches(connection) == true && status !in setOf("blocked", "stopped")) return true
+    if (current?.matches(connection) == true && status !in setOf("blocked", "signerBlocked", "stopped")) return true
     val saved = prefs(context).edit()
       .putString("environment", connection.environmentId)
       .putString("connection", connection.seal())
@@ -180,7 +180,7 @@ class PersonalMessagingService : Service() {
       alerts.stopPending()
     }
     worker.shutdown()
-    if (PersonalMessaging.status !in setOf("invalid", "blocked")) PersonalMessaging.update("stopped")
+    if (PersonalMessaging.status !in setOf("invalid", "blocked", "signerBlocked")) PersonalMessaging.update("stopped")
     super.onDestroy()
   }
 }
