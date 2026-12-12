@@ -8,6 +8,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { isOwnerThread } from "./ownerThreads.ts";
@@ -206,6 +207,30 @@ describe("resolveInboxThreadState", () => {
       }),
     );
     expect(state).toBe("problem");
+  });
+
+  it("keeps only the unread failure of the user's latest outcome after an automatic turn", () => {
+    const failed = thread("t", {
+      source: { userChainFailedAt: DateTime.makeUnsafe(at(15)) },
+      lastVisitedAt: at(12),
+      latestRun: run({ completedAt: at(25) }),
+      latestRunInUserChain: false,
+    });
+    expect(resolveInboxThreadState(failed)).toBe("problem");
+    expect(resolveInboxThreadState({ ...failed, lastVisitedAt: at(15) })).toBeNull();
+    expect(resolveInboxThreadState({ ...failed, lastVisitedAt: at(20) })).toBeNull();
+    expect(resolveInboxThreadState({ ...failed, lastVisitedAt: null })).toBe("problem");
+  });
+
+  it("does not revive an old failure from a stale failed runtime after a cancellation", () => {
+    const cancelled = thread("t", {
+      source: { userChainFailedAt: null },
+      latestRun: { ...run(), status: "cancelled" },
+      latestRunInUserChain: true,
+      runtime: { ...running, status: "failed", updatedAt: at(25) },
+      lastVisitedAt: at(20),
+    });
+    expect(resolveInboxThreadState(cancelled)).toBeNull();
   });
 
   it("treats a failure as the user's on a server that does not say whose run it was", () => {

@@ -4,6 +4,7 @@ import {
   type CenterApprovalCard,
   type DecisionRequest,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { resolveOwnerReceipt, type OwnerThreadInput } from "./ownerThreads.ts";
@@ -43,17 +44,15 @@ export function isThreadAwaitingUser(thread: ThreadAttentionInput): boolean {
   );
 }
 
-/**
- * A run the user started failed and the user has not looked since. A run an agent or a schedule
- * started is that agent's to notice. A server that does not say whose run it was counts as the
- * user's, as before.
- */
+/** Only date a failure by its run. A runtime update can also be a rename or a visit. */
 export function hasUnseenUserRunFailure(thread: InboxThreadInput): boolean {
-  if (thread.latestRunInUserChain === false) return false;
-  return (
-    hasUnseenRunFailure(thread) ||
-    (thread.runtime?.status === "failed" && thread.latestRun?.status !== "failed")
-  );
+  const failedAt = thread.source?.userChainFailedAt;
+  if (failedAt === undefined) {
+    return thread.latestRunInUserChain !== false && hasUnseenRunFailure(thread);
+  }
+  if (failedAt === null) return false;
+  const visitedAt = toSortableTimestamp(thread.lastVisitedAt ?? undefined);
+  return visitedAt === null || visitedAt < DateTime.toEpochMillis(failedAt);
 }
 
 /**
