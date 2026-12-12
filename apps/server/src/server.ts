@@ -146,6 +146,7 @@ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as CenterApprovalCards from "./unifiedInbox/CenterApprovalCards.ts";
 import * as CenterDecisionSync from "./unifiedInbox/CenterDecisionSync.ts";
 import * as DecisionRequests from "./unifiedInbox/DecisionRequests.ts";
+import * as PersonalNotificationHttp from "./unifiedInbox/personalNotificationHttp.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
@@ -947,6 +948,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
+    PersonalNotificationHttp.layer,
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
