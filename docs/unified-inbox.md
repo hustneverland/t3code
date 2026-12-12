@@ -134,12 +134,12 @@ WHERE u.thread_id = :thread_id
 
 服务端在写入投影的同一个事务里判定并落表，规则按顺序：
 
-1. **本人在这一轮里发了消息**：`orchestration_v2_projection_messages` 里有 `run_id` 等于这一轮、`role = 'user'`、`payload_json` 的 `$.createdBy = 'user'` 的消息。写 `origin = 'direct'`，`asked_at` 取这些消息里最晚的 `created_at`。网页、手机发的消息，以及本人回答提问、批准时附的话，都是 `createdBy = 'user'`。其他会话的 AI 发来的、定时任务发的、命令行发的，都是 `createdBy = 'agent'`，不算。
+1. **本人在这一轮里发了消息**：`orchestration_v2_projection_messages` 里有 `run_id` 等于这一轮、`role = 'user'`、`payload_json` 的 `$.createdBy = 'user'` 的消息。写 `origin = 'direct'`，`asked_at` 取这些消息里最晚的 `created_at`。网页、手机发的消息，以及本人回答提问、批准时附的话，都是 `createdBy = 'user'`。其他会话的 AI 发来的、定时任务发的、命令行发的，都是 `createdBy = 'agent'`，不算。有一个例外：`$.idleCompaction` 不为空的消息是本人回来时系统替本人发的 `/compact`，虽然 `createdBy = 'user'`，也不算。
 2. 否则找它接的上一轮，上一轮在这张表里就继承（`origin = 'continuation'`，`asked_at` 和 `root_run_id` 照抄上一轮）。上一轮按下面的顺序找，找到第一个就停：
    1. 这一轮自己的 `payload_json` 里的 `$.restartContinuationOfRunId`、`$.usageLimitContinuationOfRunId`、`$.manualContinuationOfRunId`（重启、额度恢复、手动继续后接着跑）。
    2. 触发消息（`$.userMessageId` 指向的那条消息）的 `$.delegatedCompletion.parentRunId`（委托出去的任务交回结果）。
    3. 触发消息的 `$.notification.source.childThreadId` 有值：在 `orchestration_v2_projection_subagents` 里找 `thread_id` 是本会话、`child_thread_id` 是它、`run_id` 不为空的最新一行（按 `started_at`），取它的 `run_id`（子代理干完叫醒上级）。
-   4. 触发消息的 `$.notification.source.kind` 是 `command`、`background_command`、`background_task`、`monitor` 之一：取同一会话里 `ordinal` 更小、状态不是 `queued` 和 `rolled_back`、`provider_thread_id` 相同的最近一轮（后台命令或监视器叫醒；这类叫醒不带来源编号，只能接紧挨着的上一轮）。
+   4. 触发消息的 `$.notification.source.kind` 是 `command`、`background_command`、`background_task`、`monitor` 之一：取同一会话里 `ordinal` 更小、状态不是 `queued` 和 `rolled_back`、`provider_thread_id` 相同的最近一轮（后台命令或监视器叫醒；这类叫醒不带来源编号，只能接紧挨着的上一轮；找上一轮时跳过触发消息带 `$.idleCompaction` 的压缩轮）。
 3. 以上都不成立，这一轮是 AI 自己另起的，不写行。它不继承这个会话里更早的本人提问。
 
 一轮先被判成 AI 另起、之后本人中途追问的，追问那条消息落库时会补写成 `direct`。已经是 `continuation` 的轮里本人又追问，改成 `direct`，`asked_at` 更新成追问时间。

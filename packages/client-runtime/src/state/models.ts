@@ -210,6 +210,13 @@ export interface EnvironmentThreadShell {
   readonly blockedOnThreadWait?: boolean;
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;
+  /**
+   * When the user's own chain of work last completed a run. `undefined` means the server does
+   * not track it, so clients cannot tell an answer from a run an agent started.
+   */
+  readonly userChainCompletedAt?: string | null;
+  /** The latest run belongs to the user's own chain of work; `undefined` as above. */
+  readonly latestRunInUserChain?: boolean;
   readonly hasPendingApprovals: boolean;
   readonly hasPendingUserInput: boolean;
   readonly pendingUserInputAt?: string | null;
@@ -376,6 +383,12 @@ export function presentThreadShell(
     ...(thread.latestUserAuthoredMessageAt === undefined
       ? {}
       : { latestUserAuthoredMessageAt: nullableIso(thread.latestUserAuthoredMessageAt) }),
+    ...(thread.userChainCompletedAt === undefined
+      ? {}
+      : { userChainCompletedAt: nullableIso(thread.userChainCompletedAt) }),
+    ...(thread.latestRunInUserChain === undefined
+      ? {}
+      : { latestRunInUserChain: thread.latestRunInUserChain }),
     hasPendingApprovals:
       thread.pendingRuntimeRequest !== null &&
       thread.pendingRuntimeRequest.kind !== "user_input" &&

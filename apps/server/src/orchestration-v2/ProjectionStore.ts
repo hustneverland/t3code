@@ -2,6 +2,7 @@ import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwarene
 import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
+import { stampUserChainRun, USER_CHAIN_RUNS_TABLE } from "../persistence/XingyeUserChainRuns.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -1319,6 +1320,8 @@ type ShellThreadRow = {
   readonly pending_link_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
+  readonly user_chain_completed_at: string | null;
+  readonly latest_run_in_user_chain: number | null;
   readonly has_actionable_proposed_plan: number;
 };
 
@@ -2194,6 +2197,9 @@ type ShellThreadState = {
   readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
+  /** Undefined while the database has no record of which runs are the user's own. */
+  readonly userChainCompletedAt: DateTime.Utc | null | undefined;
+  readonly latestRunInUserChain: boolean | undefined;
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
@@ -2376,6 +2382,12 @@ function shellFromState(input: {
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
+    ...(input.state.userChainCompletedAt === undefined
+      ? {}
+      : { userChainCompletedAt: input.state.userChainCompletedAt }),
+    ...(input.state.latestRunInUserChain === undefined
+      ? {}
+      : { latestRunInUserChain: input.state.latestRunInUserChain }),
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
     pendingBackgroundTasks: input.state.pendingBackgroundTasks,
     providerInstanceHistory: input.state.providerInstanceHistory,
@@ -2434,6 +2446,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const digests = yield* Digest.Digest;
+
+    // The fork's table is created after the numbered migrations; a database stopped part way
+    // through them has none, and its shells then report no user-chain facts.
+    const userChainRunsReady = yield* sql`
+      SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ${USER_CHAIN_RUNS_TABLE}
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.orElseSucceed(() => false),
+    );
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -2734,6 +2755,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ),
                 )}
             `;
+              if (userChainRunsReady) yield* stampUserChainRun(sql, event.payload.id);
               break;
             }
             case "run.background-work-cancelled": {
@@ -3220,6 +3242,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = excluded.payload_json,
                 search_text = excluded.search_text
             `;
+              // A run's prompt lands after its run row, and a follow-up lands while it works.
+              if (
+                userChainRunsReady &&
+                event.payload.role === "user" &&
+                event.payload.runId !== null
+              ) {
+                yield* stampUserChainRun(sql, event.payload.runId);
+              }
               break;
             }
             case "plan.updated": {
@@ -8795,6 +8825,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
+    // docs/unified-inbox.md: the newest completion among the runs of the user's own chain, and
+    // whether the presented run is one of them.
+    const userChainShellColumns = userChainRunsReady
+      ? sql`(
+          SELECT MAX(chain_run.completed_at)
+          FROM xingye_user_chain_runs chain
+          JOIN orchestration_v2_projection_runs chain_run ON chain_run.run_id = chain.run_id
+          WHERE chain.thread_id = t.thread_id AND chain_run.status = 'completed'
+        ) AS user_chain_completed_at,
+        EXISTS (
+          SELECT 1 FROM xingye_user_chain_runs chain WHERE chain.run_id = presented.run_id
+        ) AS latest_run_in_user_chain`
+      : sql`NULL AS user_chain_completed_at, NULL AS latest_run_in_user_chain`;
+
     const selectShellThreadRows = (
       threadId?: ThreadId,
       {
@@ -8968,6 +9012,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_authored_message_at,
+              ${userChainShellColumns},
               EXISTS (
                 SELECT 1
                 FROM orchestration_v2_projection_plans plan
@@ -9752,6 +9797,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? null
               : DateTime.makeUnsafe(row.latest_user_message_at),
           latestUserAuthoredMessageAt,
+          userChainCompletedAt: !userChainRunsReady
+            ? undefined
+            : row.user_chain_completed_at === null
+              ? null
+              : DateTime.makeUnsafe(row.user_chain_completed_at),
+          latestRunInUserChain: !userChainRunsReady
+            ? undefined
+            : row.latest_run_in_user_chain === 1,
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           pendingBackgroundTasks,
           providerInstanceHistory: providerInstanceHistoryForShell({
