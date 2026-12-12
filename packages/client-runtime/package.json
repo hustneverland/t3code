@@ -427,9 +427,9 @@
       "types": "./src/state/terminal.ts",
       "default": "./src/state/terminal.ts"
     },
-    "./state/thread-shell": {
-      "types": "./src/state/threadShell.ts",
-      "default": "./src/state/threadShell.ts"
+    "./state/pending-subagent-requests": {
+      "types": "./src/state/pendingSubagentRequests.ts",
+      "default": "./src/state/pendingSubagentRequests.ts"
     },
     "./state/threads": {
       "types": "./src/state/threads.ts",

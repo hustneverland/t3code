@@ -8,7 +8,7 @@ import {
   isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { pendingSubagentRequestsByThread } from "@t3tools/client-runtime/state/thread-shell";
+import { pendingSubagentRequestsByThread } from "@t3tools/client-runtime/state/pending-subagent-requests";
 import {
   buildWaitingItems,
   resolveInboxThreadState,

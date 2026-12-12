@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 
@@ -101,35 +103,66 @@ internal class PersonalAlerts(private val context: Context) {
     return displayed
   }
 
+  private val handler = Handler(Looper.getMainLooper())
+  private val pending = linkedMapOf<String, PersonalEvent>()
+
+  fun stopPending() {
+    handler.removeCallbacksAndMessages(null)
+    pending.clear()
+  }
+
   // An acknowledged alert stays in the snapshot until the host resolves it. A user's
   // swipe dismisses the local notification without causing the next snapshot to repost it.
-  fun reconcile(snapshot: PersonalSnapshot, scheme: String): Set<String> {
+  fun reconcile(
+    snapshot: PersonalSnapshot,
+    scheme: String,
+    current: () -> Boolean = { true }
+  ): Set<String> {
     val visible = snapshot.events.mapTo(mutableSetOf()) { it.id }
     val previous = prefs.getStringSet("delivered", emptySet()).orEmpty()
-    val delivered = previous.intersect(visible).toMutableSet()
+    val delivered = previous.intersect(visible)
     for (id in previous - visible) manager.cancel(TAG + id, ALERT_ID)
-    if (permitted()) {
-      for (event in snapshot.events) {
-        if (event.id in delivered) continue
-        val intent = AgentNotifications.contentIntent(context, scheme, event.path, ALERT_ID) ?: continue
-        val alert = base(ALERT)
-          .setPriority(NotificationCompat.PRIORITY_HIGH)
-          .setDefaults(Notification.DEFAULT_ALL)
-          .setContentTitle(event.title.ifBlank { "星野" })
-          .setContentText(event.message)
-          .setContentIntent(intent)
-          .setAutoCancel(true)
-          .setOnlyAlertOnce(true)
-          .build()
-        manager.notify(TAG + event.id, ALERT_ID, alert)
-        delivered.add(event.id)
-      }
-    }
     if (previous != delivered) {
       val confirmed = prefs.getStringSet("confirmed", emptySet()).orEmpty().intersect(delivered)
       check(prefs.edit().putStringSet("delivered", delivered).putStringSet("confirmed", confirmed).commit())
     }
-    return delivered
+    stopPending()
+    if (!permitted()) return emptySet()
+    for (event in snapshot.events) if (event.id !in delivered) pending[event.id] = event
+    postBatch(scheme, current)
+    return visible
+  }
+
+  // A reconnect may deliver a full inbox at once. Leave room for the foreground
+  // notification and discard queued work as soon as its snapshot is superseded.
+  private fun postBatch(scheme: String, current: () -> Boolean) {
+    if (!current() || !permitted()) return
+    val delivered = prefs.getStringSet("delivered", emptySet()).orEmpty().toMutableSet()
+    for (event in pending.values.take(3)) {
+      pending.remove(event.id)
+      val intent = AgentNotifications.contentIntent(context, scheme, event.path, ALERT_ID) ?: continue
+      val alert = base(ALERT)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setDefaults(Notification.DEFAULT_ALL)
+        .setContentTitle(event.title.ifBlank { "星野" })
+        .setContentText(event.message)
+        .setContentIntent(intent)
+        .setAutoCancel(true)
+        .setOnlyAlertOnce(true)
+        .build()
+      manager.notify(TAG + event.id, ALERT_ID, alert)
+      delivered.add(event.id)
+    }
+    prefs.edit().putStringSet("delivered", delivered).apply()
+    if (pending.isNotEmpty()) {
+      handler.postDelayed({
+        synchronized(PersonalMessaging) {
+          if (current()) {
+            runCatching { postBatch(scheme, current) }.onFailure { stopPending() }
+          }
+        }
+      }, 1_000L)
+    }
   }
 
   private fun base(channel: String) = NotificationCompat.Builder(context, channel)

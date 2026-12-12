@@ -22,7 +22,7 @@ const layerTest = (stateDir: string) =>
   Notifications.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(ServerConfig)({ stateDir }),
+        ServerConfig.layerTest(stateDir, stateDir),
         Layer.mock(ServerEnvironment)({
           getEnvironmentId: Effect.succeed(EnvironmentId.make("host")),
         }),
@@ -52,7 +52,7 @@ it.effect("only an active recipient can acknowledge an offered event, with a pri
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const stateDir = yield* fs.makeTempDirectoryScoped();
-    const directory = path.join(stateDir, "personal-notifications");
+    const directory = path.join(stateDir, "userdata", "personal-notifications");
     const file = path.join(directory, "snapshot.json");
     const id = "a".repeat(64);
     const owner = AuthSessionId.make("owner");

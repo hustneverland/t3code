@@ -2,6 +2,8 @@ package expo.modules.t3agentnotifications
 
 import android.app.Notification
 import android.net.Uri
+import android.os.Looper
+import java.time.Duration
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -62,6 +64,19 @@ class PersonalNotificationsTest : AgentNotificationsFixture() {
     restarted.reconcile(snapshot(), "t3code")
     assertTrue(manager.activeNotifications.isEmpty())
     assertTrue(restarted.confirmed(posted).isEmpty())
+  }
+
+  @Test
+  fun aNewSnapshotCancelsTheRemainderOfABurst() {
+    val alerts = PersonalAlerts(context)
+    alerts.prepareChannels()
+    val events = (1..5).map { event(it.toString().repeat(64), "thread-$it") }
+    val ids = alerts.reconcile(snapshot(*events.toTypedArray()), "t3code")
+    assertEquals(3, alerts.confirmed(ids).size)
+    alerts.reconcile(snapshot(events.first()), "t3code")
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+    assertEquals(1, manager.activeNotifications.size)
+    assertEquals(setOf("1".repeat(64)), alerts.confirmed(ids))
   }
 
   @Test

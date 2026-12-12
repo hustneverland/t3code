@@ -70,6 +70,8 @@ import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider, useSidebar } from "./ui/sidebar";
 
+// The layout cases render linked pull requests, which the personal build hides by default.
+vi.mock("@t3tools/shared/forgeFeatures", () => ({ FORGE_FEATURES_ENABLED: true }));
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
   return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };

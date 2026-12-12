@@ -92,8 +92,16 @@ class PersonalMessagingService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    alerts.prepareChannels()
-    startForeground(PersonalAlerts.STATUS_ID, alerts.ongoing("正在连接…"))
+    try {
+      alerts.prepareChannels()
+      startForeground(PersonalAlerts.STATUS_ID, alerts.ongoing("正在连接…"))
+    } catch (_: RuntimeException) {
+      // The OS may deny promotion when restarting a sticky service in the background.
+      PersonalMessaging.update("blocked")
+      stopSelf(startId)
+      return START_NOT_STICKY
+    }
+    PersonalMessaging.update("connecting")
     val sealed = PersonalMessaging.configuration(this)
     if (sealed == null || !alerts.permitted()) {
       PersonalMessaging.update(if (sealed == null) "stopped" else "blocked")
@@ -101,7 +109,7 @@ class PersonalMessagingService : Service() {
       return START_NOT_STICKY
     }
     client?.close()
-    val stream = PersonalStream()
+    val stream = PersonalStream(applicationContext)
     client = stream
     worker.execute {
       val connection = runCatching { PersonalConnection.open(sealed) }.getOrNull()
@@ -113,7 +121,9 @@ class PersonalMessagingService : Service() {
         connection,
         disconnected = { state ->
           synchronized(PersonalMessaging) {
-            if (current(stream, sealed)) {
+            if (!current(stream, sealed)) {
+              stream.close()
+            } else {
               PersonalMessaging.update(state)
               alerts.update(if (state == "unavailable") "电脑端通知服务未就绪" else "连接中断，正在重连…")
             }
@@ -127,12 +137,16 @@ class PersonalMessagingService : Service() {
         },
         receive = { snapshot ->
           synchronized(PersonalMessaging) {
-            check(current(stream, sealed))
-            if (!alerts.permitted()) {
+            if (!current(stream, sealed)) {
+              stream.close()
+              emptySet()
+            } else if (!alerts.permitted()) {
               handleFailure(stream, sealed, startId, "blocked")
               emptySet()
             } else {
-              val ids = alerts.reconcile(snapshot, connection.scheme)
+              val ids = alerts.reconcile(snapshot, connection.scheme) {
+                current(stream, sealed)
+              }
               alerts.update(snapshot.summary)
               PersonalMessaging.update("connected")
               ids
@@ -160,8 +174,11 @@ class PersonalMessagingService : Service() {
   }
 
   override fun onDestroy() {
-    client?.close()
-    client = null
+    synchronized(PersonalMessaging) {
+      client?.close()
+      client = null
+      alerts.stopPending()
+    }
     worker.shutdown()
     if (PersonalMessaging.status !in setOf("invalid", "blocked")) PersonalMessaging.update("stopped")
     super.onDestroy()

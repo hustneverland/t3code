@@ -9,7 +9,6 @@ import {
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import {
@@ -20,6 +19,7 @@ import {
 } from "effect/http";
 
 import { EnvironmentAuth } from "../auth/EnvironmentAuth.ts";
+import { SessionStore } from "../auth/SessionStore.ts";
 import { eventStreamResponse } from "../eventStreamResponse.ts";
 import * as Notifications from "./PersonalNotifications.ts";
 
@@ -35,24 +35,21 @@ const admit = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   if (request.headers.origin !== undefined) return refuse(403);
   const auth = yield* EnvironmentAuth;
-  const verify = auth.authenticateHttpRequest(request).pipe(Effect.option);
-  const session = yield* verify;
+  const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.option);
   if (session._tag === "None") return refuse(401);
   const { method, sessionId, scopes } = session.value;
   if (
-    method !== "bearer-access-token" ||
+    (method !== "bearer-access-token" && method !== "dpop-access-token") ||
     !scopes.includes(AuthOrchestrationReadScope) ||
     !scopes.includes(AuthOrchestrationOperateScope)
   )
     return refuse(403);
+  const sessions = yield* SessionStore;
   return {
     sessionId,
-    revoked: verify.pipe(
-      Effect.repeat({
-        schedule: Schedule.spaced("15 seconds"),
-        until: (current) => current._tag === "None" || current.value.sessionId !== sessionId,
-      }),
-    ),
+    revoked: sessions
+      .awaitInvalidation(sessionId, session.value.proofKeyThumbprint)
+      .pipe(Effect.ignore),
   };
 });
 

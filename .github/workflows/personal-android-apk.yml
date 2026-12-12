@@ -197,5 +197,5 @@ jobs:
         working-directory: apps/mobile/android
         run: |
           ./gradlew --no-daemon --console=plain :t3-agent-notifications:testReleaseUnitTest \
-            --tests 'expo.modules.t3agentnotifications.PersonalNotificationsTest' \
+            --tests 'expo.modules.t3agentnotifications.Personal*Test' \
             "-Dorg.gradle.java.installations.paths=${JAVA_HOME_21_X64}"
