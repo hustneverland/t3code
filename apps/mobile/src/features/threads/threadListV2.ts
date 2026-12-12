@@ -1,4 +1,4 @@
-import { msg, plural, part as gtPart } from "gt-react-native";
+import { msg, plural, part as gtPart, type Msg } from "gt-react-native";
 import {
   canSnooze,
   effectiveSnoozed,
@@ -25,6 +25,7 @@ import {
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import {
   createInboxReturnTracker,
+  hasUnseenThreadCompletion,
   isThreadNeedsAttention,
   isThreadWorking,
   sortAttentionThreads,
@@ -47,7 +48,22 @@ import {
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import {
+  buildWaitingItems,
+  resolveInboxThreadState,
+  resolveOwnerInboxThreadState,
+  type WaitingInboxSource,
+} from "@t3tools/client-runtime/state/unified-inbox";
+import {
+  isListedThreadLineage,
+  type CenterApprovalCard,
+  type CenterApprovalSync,
+  type DecisionRequest,
+  type DecisionRequestCategory,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
@@ -569,10 +585,68 @@ export interface ThreadListV2Item {
   readonly owner?: boolean;
   /** The check-in the owner shelf sorted by, so the row's label matches its place. */
   readonly ownerReceipt?: OwnerReceipt | null;
+  /** The user's own question has an answer they have not opened; the row is marked where it lists. */
+  readonly answered?: boolean;
+  /**
+   * A result nobody asked for, such as a scheduled run's, that the user has not opened. The row
+   * carries the unread dot in its own section, also where the server holds no visit to compare.
+   */
+  readonly unread?: boolean;
+}
+
+/** One environment's decision requests and center approval cards, as its live inbox reports them. */
+export interface ThreadListV2InboxSource extends WaitingInboxSource {
+  readonly approvalSync: CenterApprovalSync;
+}
+
+/** Where an approval card came from; a thread source carries the title its chip shows. */
+export type ThreadListV2WaitingSource =
+  | { readonly kind: "dingtalk" }
+  | { readonly kind: "center" }
+  | { readonly kind: "thread"; readonly title: string | null };
+
+/** One "Waiting on you" entry, in the order shown. A thread entry carries the row it renders. */
+export type ThreadListV2WaitingEntry =
+  | { readonly kind: "thread"; readonly key: string; readonly item: ThreadListV2Item }
+  | {
+      readonly kind: "decision-request";
+      readonly key: string;
+      readonly environmentId: EnvironmentId;
+      readonly tier: "red" | "blue";
+      readonly request: DecisionRequest;
+    }
+  | {
+      readonly kind: "approval-card";
+      readonly key: string;
+      readonly environmentId: EnvironmentId;
+      readonly card: CenterApprovalCard;
+      /** The first decision request an agent raised for the same center ticket. */
+      readonly request: DecisionRequest | null;
+      readonly sources: ReadonlyArray<ThreadListV2WaitingSource>;
+    };
+
+/** A thread listed under Answered or Problems. It also stays in its own section. */
+export interface ThreadListV2InboxReference {
+  readonly thread: EnvironmentThreadShell;
+  /** Set when the problem is an owner's missed check-in rather than a failed run. */
+  readonly missedCheckInAt: string | null;
+}
+
+export interface ThreadListV2Inbox {
+  /** Every entry waiting on the user, folded or not. */
+  readonly waitingCount: number;
+  /** The entries listed: all of them, or only the open thread while the section is folded. */
+  readonly waiting: ReadonlyArray<ThreadListV2WaitingEntry>;
+  readonly answered: ReadonlyArray<ThreadListV2InboxReference>;
+  readonly problems: ReadonlyArray<ThreadListV2InboxReference>;
+  /** When the duty center last answered, while its latest read is failing. */
+  readonly centerSyncedAt: string | null;
 }
 
 export interface ThreadListV2Layout {
   readonly items: ThreadListV2Item[];
+  /** The unified inbox's sections; null while it is off or a search flattens the list. */
+  readonly inbox: ThreadListV2Inbox | null;
   readonly hiddenSettledCount: number;
   /** The settled rows the shelf may list, before its visible limit. */
   readonly listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>;
@@ -692,9 +766,85 @@ export interface ThreadListV2SettledShelfListItem {
   readonly disabled: boolean;
 }
 
+/** The "Waiting on you" header; it always shows its count. */
+export interface ThreadListV2WaitingShelfListItem {
+  readonly type: "v2-waiting-shelf";
+  readonly key: "v2-waiting-shelf";
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly disabled: boolean;
+}
+
+/** The whole "Waiting on you" section while nothing waits. */
+export interface ThreadListV2WaitingEmptyListItem {
+  readonly type: "v2-waiting-empty";
+  readonly key: "v2-waiting-empty";
+}
+
+/** A decision an agent asks for without stopping; its labels are resolved so a tick that changes none keeps the card. */
+export interface ThreadListV2DecisionRequestListItem {
+  readonly type: "v2-decision-request";
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly request: DecisionRequest;
+  readonly tier: "red" | "blue";
+  readonly tagLabel: string;
+  readonly waitedLabel: string;
+}
+
+/** A duty center approval card. Read-only: it is decided in DingTalk. */
+export interface ThreadListV2ApprovalCardListItem {
+  readonly type: "v2-approval-card";
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly card: CenterApprovalCard;
+  readonly tagLabel: string;
+  readonly sourceLabels: ReadonlyArray<string>;
+  readonly recommendation: string | null;
+  /** The thread that raised the same decision, when one did. */
+  readonly threadId: ThreadId | null;
+}
+
+export interface ThreadListV2CenterSyncListItem {
+  readonly type: "v2-center-sync";
+  readonly key: "v2-center-sync";
+  readonly label: string;
+}
+
+/** The one-line "Answered N" or "Problems N" row; it folds the reference rows under it. */
+export interface ThreadListV2InboxFoldListItem {
+  readonly type: "v2-inbox-fold";
+  readonly key: "v2-inbox-fold:answered" | "v2-inbox-fold:problems";
+  readonly kind: "answered" | "problems";
+  readonly count: number;
+  /** What the first problem is, shown beside the count. */
+  readonly summary: string | null;
+  readonly expanded: boolean;
+  readonly disabled: boolean;
+}
+
+/** A compact pointer to a thread that stays listed in its own section. */
+export interface ThreadListV2InboxReferenceListItem {
+  readonly type: "v2-inbox-reference";
+  readonly key: string;
+  readonly kind: "answered" | "problems";
+  readonly thread: EnvironmentThreadShell;
+  readonly detail: string;
+}
+
+export type ThreadListV2InboxListItem =
+  | ThreadListV2WaitingShelfListItem
+  | ThreadListV2WaitingEmptyListItem
+  | ThreadListV2DecisionRequestListItem
+  | ThreadListV2ApprovalCardListItem
+  | ThreadListV2CenterSyncListItem
+  | ThreadListV2InboxFoldListItem
+  | ThreadListV2InboxReferenceListItem;
+
 export type ThreadListV2ListItem =
   | ThreadListV2ThreadListItem
   | ThreadListV2PendingListItem
+  | ThreadListV2InboxListItem
   | ThreadListV2AttentionShelfListItem
   | ThreadListV2OwnerShelfListItem
   | ThreadListV2WorkingShelfListItem
@@ -703,12 +853,27 @@ export type ThreadListV2ListItem =
   | ThreadListV2SnoozedShelfListItem
   | ThreadListV2SettledShelfListItem;
 
+export function isThreadListV2InboxListItem(value: {
+  readonly type: string;
+}): value is ThreadListV2InboxListItem {
+  return (
+    value.type === "v2-waiting-shelf" ||
+    value.type === "v2-waiting-empty" ||
+    value.type === "v2-decision-request" ||
+    value.type === "v2-approval-card" ||
+    value.type === "v2-center-sync" ||
+    value.type === "v2-inbox-fold" ||
+    value.type === "v2-inbox-reference"
+  );
+}
+
 export function isThreadListV2ListItem(value: {
   readonly type: string;
 }): value is ThreadListV2ListItem {
   return (
     value.type === "v2-thread" ||
     value.type === "v2-pending" ||
+    isThreadListV2InboxListItem(value) ||
     value.type === "v2-attention-shelf" ||
     value.type === "v2-owner-shelf" ||
     value.type === "v2-working-shelf" ||
@@ -737,6 +902,8 @@ export function threadListV2ListItemsAreEqual(
         previous.item.owner === item.item.owner &&
         previous.item.ownerReceipt?.at === item.item.ownerReceipt?.at &&
         previous.item.ownerReceipt?.overdue === item.item.ownerReceipt?.overdue &&
+        previous.item.answered === item.item.answered &&
+        previous.item.unread === item.item.unread &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
         previous.timeLabel === item.timeLabel &&
         ownerRowsAreEqual(previous.owner, item.owner) &&
@@ -753,6 +920,63 @@ export function threadListV2ListItemsAreEqual(
         previous.pendingTask === item.pendingTask &&
         previous.showPendingDivider === item.showPendingDivider &&
         previous.showTrailingDivider === item.showTrailingDivider
+      );
+    case "v2-waiting-shelf":
+      return (
+        previous.type === "v2-waiting-shelf" &&
+        previous.count === item.count &&
+        previous.expanded === item.expanded &&
+        previous.disabled === item.disabled
+      );
+    case "v2-waiting-empty":
+      return previous.type === "v2-waiting-empty";
+    // A snapshot rebuilds every request and card, so these compare what the card shows.
+    case "v2-decision-request":
+      return (
+        previous.type === "v2-decision-request" &&
+        previous.key === item.key &&
+        previous.tier === item.tier &&
+        previous.tagLabel === item.tagLabel &&
+        previous.waitedLabel === item.waitedLabel &&
+        previous.request.threadId === item.request.threadId &&
+        previous.request.title === item.request.title &&
+        previous.request.recommendation === item.request.recommendation &&
+        previous.request.reason === item.request.reason &&
+        stringListsAreEqual(previous.request.options, item.request.options)
+      );
+    case "v2-approval-card":
+      return (
+        previous.type === "v2-approval-card" &&
+        previous.key === item.key &&
+        previous.tagLabel === item.tagLabel &&
+        previous.recommendation === item.recommendation &&
+        previous.threadId === item.threadId &&
+        previous.card.inboxId === item.card.inboxId &&
+        previous.card.title === item.card.title &&
+        previous.card.summary === item.card.summary &&
+        stringListsAreEqual(previous.sourceLabels, item.sourceLabels) &&
+        stringListsAreEqual(
+          previous.card.options.map((option) => option.label),
+          item.card.options.map((option) => option.label),
+        )
+      );
+    case "v2-center-sync":
+      return previous.type === "v2-center-sync" && previous.label === item.label;
+    case "v2-inbox-fold":
+      return (
+        previous.type === "v2-inbox-fold" &&
+        previous.kind === item.kind &&
+        previous.count === item.count &&
+        previous.summary === item.summary &&
+        previous.expanded === item.expanded &&
+        previous.disabled === item.disabled
+      );
+    case "v2-inbox-reference":
+      return (
+        previous.type === "v2-inbox-reference" &&
+        previous.key === item.key &&
+        previous.thread.title === item.thread.title &&
+        previous.detail === item.detail
       );
     case "v2-attention-shelf":
       return (
@@ -805,6 +1029,13 @@ export function threadListV2ListItemsAreEqual(
         previous.disabled === item.disabled
       );
   }
+}
+
+function stringListsAreEqual(
+  previous: ReadonlyArray<string>,
+  next: ReadonlyArray<string>,
+): boolean {
+  return previous.length === next.length && previous.every((value, index) => value === next[index]);
 }
 
 function ownerRowsAreEqual(
@@ -896,9 +1127,71 @@ function resolveThreadListV2ItemTimeLabel(
   );
 }
 
+const RED_LINE_CATEGORY_LABELS: Record<Exclude<DecisionRequestCategory, "other">, string | Msg> = {
+  money: msg("Money out"),
+  external_send: msg("Sending to customers or outside"),
+  irreversible_delete: msg("Irreversible deletion"),
+  security_relax: msg("Loosening security or permissions"),
+  global_rule: msg("Changing global rules or shared skills"),
+  owner_statement: msg("Your own statement"),
+};
+
+function decisionRequestTagLabel(
+  category: DecisionRequestCategory,
+  resolve: MessageResolver,
+): string {
+  if (category === "other") return resolve(msg("Waiting for your call"));
+  return resolve(msg`Red line · ${{ category: resolve(RED_LINE_CATEGORY_LABELS[category]) }}`);
+}
+
+/** How long an approval card has left, to the minute: the list's clock ticks once a minute. */
+export function approvalCardTimeLeftLabel(
+  expiresAt: string,
+  nowMs: number,
+  resolve: MessageResolver = m,
+): string {
+  const leftMs = Date.parse(expiresAt) - nowMs;
+  if (!(leftMs > 0)) {
+    return resolve(msg({ context: "an approval card's deadline has passed" })`Expired`);
+  }
+  const minutes = Math.floor(leftMs / 60_000);
+  if (minutes < 60) return resolve(msg`${{ count: String(Math.max(1, minutes)) }} min left`);
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return resolve(msg`${{ count: String(hours) }} h left`);
+  return resolve(msg`${{ count: String(Math.floor(hours / 24)) }} d left`);
+}
+
+function inboxReferenceDetail(
+  reference: ThreadListV2InboxReference,
+  kind: "answered" | "problems",
+  nowMs: number,
+  resolve: MessageResolver,
+): string {
+  const { thread } = reference;
+  if (kind === "answered") {
+    return relativeTime(
+      thread.userChainCompletedAt ?? thread.latestRun?.completedAt ?? thread.updatedAt,
+      nowMs,
+      resolve,
+    );
+  }
+  if (reference.missedCheckInAt !== null) {
+    return resolve(
+      msg`Check-in at ${{ time: formatMessageTimestamp(reference.missedCheckInAt, nowMs) }} passed with no word`,
+    );
+  }
+  return resolveThreadListV2Status(thread) === "limited"
+    ? resolve(msg({ context: "thread status, usage limit reached" })`Limited`)
+    : resolve(msg({ context: "thread status" })`Failed`);
+}
+
 export function buildThreadListV2ListItems(input: {
   readonly items: ReadonlyArray<ThreadListV2Item>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
+  readonly inbox?: ThreadListV2Inbox | null;
+  readonly waitingShelfExpanded?: boolean;
+  readonly answeredShelfExpanded?: boolean;
+  readonly problemsShelfExpanded?: boolean;
   readonly attentionCount?: number;
   readonly attentionVisibleCount?: number;
   readonly attentionShelfExpanded?: boolean;
@@ -933,7 +1226,7 @@ export function buildThreadListV2ListItems(input: {
 }): ThreadListV2ListItem[] {
   const resolve = input.resolve ?? m;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const threadItems = input.items.map((item): ThreadListV2ListItem => {
+  const toThreadRow = (item: ThreadListV2Item): ThreadListV2ThreadListItem => {
     const snoozeWakeLabelText =
       item.snoozed && item.thread.snoozedUntil != null && input.snoozeLabelNow !== undefined
         ? snoozeWakeLabel(item.thread.snoozedUntil, { now: input.snoozeLabelNow }, resolve)
@@ -972,7 +1265,8 @@ export function buildThreadListV2ListItems(input: {
       canMoveUp: move?.canMoveUp === true,
       canMoveDown: move?.canMoveDown === true,
     };
-  });
+  };
+  const threadItems = input.items.map((item): ThreadListV2ListItem => toThreadRow(item));
   const pendingItems = input.pendingTasks.map((pendingTask, index): ThreadListV2ListItem => ({
     type: "v2-pending",
     key: `v2-${pendingTask.key}`,
@@ -994,6 +1288,94 @@ export function buildThreadListV2ListItems(input: {
   const activeEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
   const result: ThreadListV2ListItem[] = [...pendingItems];
   const shelfDisabled = input.shelfPreferencesLoading === true;
+  const inbox = input.inbox ?? null;
+  const inboxItems: ThreadListV2ListItem[] = [];
+  if (inbox !== null) {
+    const labelNowMs =
+      input.snoozeLabelNow === undefined ? Date.now() : Date.parse(input.snoozeLabelNow);
+    if (inbox.waitingCount > 0) {
+      inboxItems.push({
+        type: "v2-waiting-shelf",
+        key: "v2-waiting-shelf",
+        count: inbox.waitingCount,
+        expanded: input.waitingShelfExpanded !== false,
+        disabled: shelfDisabled,
+      });
+    }
+    for (const entry of inbox.waiting) {
+      if (entry.kind === "thread") {
+        inboxItems.push(toThreadRow(entry.item));
+      } else if (entry.kind === "decision-request") {
+        inboxItems.push({
+          type: "v2-decision-request",
+          key: `v2-${entry.key}`,
+          environmentId: entry.environmentId,
+          request: entry.request,
+          tier: entry.tier,
+          tagLabel: decisionRequestTagLabel(entry.request.category, resolve),
+          waitedLabel: resolve(
+            msg`Waited ${{ duration: relativeTime(entry.request.createdAt, labelNowMs, resolve) }}`,
+          ),
+        });
+      } else {
+        inboxItems.push({
+          type: "v2-approval-card",
+          key: `v2-${entry.key}`,
+          environmentId: entry.environmentId,
+          card: entry.card,
+          tagLabel: resolve(
+            msg`Approval card · ${{ timeLeft: approvalCardTimeLeftLabel(entry.card.expiresAt, labelNowMs, resolve) }}`,
+          ),
+          sourceLabels: entry.sources.map((source) =>
+            source.kind === "dingtalk"
+              ? resolve(msg("DingTalk card"))
+              : source.kind === "center"
+                ? resolve(msg("Center ticket"))
+                : (source.title ?? resolve(msg("Owner thread"))),
+          ),
+          recommendation: entry.request?.recommendation ?? null,
+          threadId: entry.request?.threadId ?? null,
+        });
+      }
+    }
+    if (inbox.centerSyncedAt !== null && input.waitingShelfExpanded !== false) {
+      inboxItems.push({
+        type: "v2-center-sync",
+        key: "v2-center-sync",
+        label: resolve(
+          msg`Center synced at ${{ time: formatMessageTimestamp(inbox.centerSyncedAt, labelNowMs) }}`,
+        ),
+      });
+    }
+    for (const kind of ["answered", "problems"] as const) {
+      const references = inbox[kind];
+      if (references.length === 0) continue;
+      const expanded =
+        (kind === "answered" ? input.answeredShelfExpanded : input.problemsShelfExpanded) === true;
+      const details = references.map((reference) =>
+        inboxReferenceDetail(reference, kind, labelNowMs, resolve),
+      );
+      inboxItems.push({
+        type: "v2-inbox-fold",
+        key: `v2-inbox-fold:${kind}`,
+        kind,
+        count: references.length,
+        summary: kind === "problems" ? (details[0] ?? null) : null,
+        expanded,
+        disabled: shelfDisabled,
+      });
+      if (!expanded) continue;
+      references.forEach(({ thread }, index) => {
+        inboxItems.push({
+          type: "v2-inbox-reference",
+          key: `v2-inbox-reference:${kind}:${thread.environmentId}:${thread.id}`,
+          kind,
+          thread,
+          detail: details[index] ?? "",
+        });
+      });
+    }
+  }
   const hasAttentionShelf = attentionShelfHeaderIndex !== null && attentionCount > 0;
   const attentionStart = attentionShelfHeaderIndex ?? 0;
   const attentionEnd = hasAttentionShelf
@@ -1128,6 +1510,18 @@ export function buildThreadListV2ListItems(input: {
     });
     result.push(...threadItems.slice(settledShelfHeaderIndex));
   }
+  if (inbox !== null && (inboxItems.length > 0 || result.length > 0)) {
+    // With nothing waiting the section is one line, and only beside other rows: an empty list
+    // keeps its own empty state.
+    result.splice(
+      pendingItems.length,
+      0,
+      ...(inbox.waitingCount === 0
+        ? [{ type: "v2-waiting-empty", key: "v2-waiting-empty" } as const]
+        : []),
+      ...inboxItems,
+    );
+  }
   return result.map((entry, index) => {
     if (entry.type !== "v2-thread" && entry.type !== "v2-pending") return entry;
     const next = result[index + 1];
@@ -1161,6 +1555,113 @@ function sortSettledThreadsReusingLast(
   return lastSettledOutput;
 }
 
+function inboxReferenceTimestamp(reference: ThreadListV2InboxReference): number {
+  const { thread } = reference;
+  return parseTimestampMs(
+    reference.missedCheckInAt ??
+      thread.userChainCompletedAt ??
+      thread.latestRun?.completedAt ??
+      thread.updatedAt,
+  );
+}
+
+/** Newest first, so the answer or failure that just landed leads its list. */
+function sortInboxReferences(
+  references: ReadonlyArray<ThreadListV2InboxReference>,
+): ThreadListV2InboxReference[] {
+  return [...references].sort(
+    (left, right) =>
+      inboxReferenceTimestamp(right) - inboxReferenceTimestamp(left) ||
+      left.thread.id.localeCompare(right.thread.id) ||
+      left.thread.environmentId.localeCompare(right.thread.environmentId),
+  );
+}
+
+function buildThreadListV2Inbox(input: {
+  readonly awaiting: ReadonlyArray<EnvironmentThreadShell>;
+  readonly answered: ReadonlyArray<EnvironmentThreadShell>;
+  readonly problems: ReadonlyArray<ThreadListV2InboxReference>;
+  readonly inboxes: ReadonlyArray<ThreadListV2InboxSource>;
+  /** Every thread, to title the threads an approval card came from. */
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  /** The threads a project filter lists, or null when no project is picked. */
+  readonly listedThreadKeys: ReadonlySet<string> | null;
+  readonly expanded: boolean;
+  readonly selectedThreadKey: string | null;
+  readonly toItem: (thread: EnvironmentThreadShell) => ThreadListV2Item;
+}): ThreadListV2Inbox {
+  const titleByThreadKey = new Map(
+    input.threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread.title]),
+  );
+  const sourceTitle = (environmentId: EnvironmentId, threadId: ThreadId) => {
+    const title = titleByThreadKey.get(`${environmentId}:${threadId}`);
+    if (title === undefined) return null;
+    const name = (parseOwnerTitle(title)?.name ?? title).trim();
+    return name.length > 0 ? name : null;
+  };
+  const entries = buildWaitingItems({ threads: input.awaiting, inboxes: input.inboxes }).flatMap(
+    (item): ReadonlyArray<ThreadListV2WaitingEntry> => {
+      if (item.kind === "thread") {
+        return [{ kind: "thread", key: item.key, item: input.toItem(item.thread) }];
+      }
+      if (item.kind === "decision-request") {
+        const listed =
+          input.listedThreadKeys?.has(`${item.environmentId}:${item.request.threadId}`) ?? true;
+        return listed
+          ? [
+              {
+                kind: "decision-request",
+                key: item.key,
+                environmentId: item.environmentId,
+                tier: item.tier,
+                request: item.request,
+              },
+            ]
+          : [];
+      }
+      return [
+        {
+          kind: "approval-card",
+          key: item.key,
+          environmentId: item.environmentId,
+          card: item.card,
+          request: item.requests[0] ?? null,
+          sources: item.sources.map((source): ThreadListV2WaitingSource =>
+            source.kind === "thread"
+              ? { kind: "thread", title: sourceTitle(item.environmentId, source.threadId) }
+              : { kind: source.kind },
+          ),
+        },
+      ];
+    },
+  );
+  const staleSyncs = input.inboxes.flatMap(({ approvalSync }) =>
+    approvalSync.failing && approvalSync.syncedAt !== null ? [approvalSync.syncedAt] : [],
+  );
+  return {
+    waitingCount: entries.length,
+    waiting: input.expanded
+      ? entries
+      : entries.filter(
+          (entry) =>
+            entry.kind === "thread" &&
+            `${entry.item.thread.environmentId}:${entry.item.thread.id}` ===
+              input.selectedThreadKey,
+        ),
+    answered: sortInboxReferences(
+      input.answered.map((thread) => ({ thread, missedCheckInAt: null })),
+    ),
+    problems: sortInboxReferences(input.problems),
+    // The cards are as old as the least recent center that stopped answering.
+    centerSyncedAt:
+      staleSyncs.length === 0
+        ? null
+        : staleSyncs.reduce((oldest, syncedAt) =>
+            parseTimestampMs(syncedAt) < parseTimestampMs(oldest) ? syncedAt : oldest,
+          ),
+  };
+}
+
 export function buildThreadListV2Items(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
@@ -1176,6 +1677,14 @@ export function buildThreadListV2Items(input: {
   readonly settledLimit?: number;
   readonly now: string;
   readonly workingShelfEnabled?: boolean;
+  /**
+   * Replaces Needs attention with Waiting on you, and leaves unread results in their own
+   * sections. It needs the Working shelf, as Needs attention does.
+   */
+  readonly unifiedInboxEnabled?: boolean;
+  /** The live inbox of each environment that serves one. */
+  readonly inboxes?: ReadonlyArray<ThreadListV2InboxSource>;
+  readonly waitingShelfExpanded?: boolean;
   readonly workingShelfExpanded?: boolean;
   readonly attentionShelfExpanded?: boolean;
   readonly ownerShelfExpanded?: boolean;
@@ -1211,7 +1720,15 @@ export function buildThreadListV2Items(input: {
     : null;
 
   const workingShelfEnabled = input.workingShelfEnabled === true;
+  const unifiedInbox = workingShelfEnabled && input.unifiedInboxEnabled === true;
   const attention: EnvironmentThreadShell[] = [];
+  // Threads that stop until the user acts: lifted out of their sections into Waiting on you.
+  const awaiting: EnvironmentThreadShell[] = [];
+  const awaitingOwners: EnvironmentThreadShell[] = [];
+  const answered: EnvironmentThreadShell[] = [];
+  const problems: ThreadListV2InboxReference[] = [];
+  // Unread results that ask nothing of the user: they stay home and only carry the unread dot.
+  const unread = new Set<EnvironmentThreadShell>();
   const owners: EnvironmentThreadShell[] = [];
   const snoozedOwners = new Set<EnvironmentThreadShell>();
   const pinned: EnvironmentThreadShell[] = [];
@@ -1258,11 +1775,43 @@ export function buildThreadListV2Items(input: {
       queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
     const settledNow =
       supportsSettlement && thread.settledOverride === "settled" && !hasQueuedMessages;
+    const inboxOptions = {
+      isWorking: input.isWorking,
+      observedReturnAt: input.inboxReturnAt?.(thread),
+    };
     // The thread's own fields decide ownership, with a queued message counting as reopened.
     if (isThreadListV2Owner(thread, queuedThreadKeys)) {
+      const snoozedOwner = supportsSnooze && effectiveSnoozed(thread, { now });
+      // A snoozed thread asks nothing until it wakes, so it is not classified.
+      const ownerState =
+        unifiedInbox && !snoozedOwner
+          ? resolveOwnerInboxThreadState(thread, { ...inboxOptions, now })
+          : null;
+      if (ownerState === "awaiting") {
+        awaiting.push(thread);
+        awaitingOwners.push(thread);
+        continue;
+      }
+      if (ownerState === "answered") answered.push(thread);
+      if (
+        unifiedInbox &&
+        !snoozedOwner &&
+        ownerState === null &&
+        hasUnseenThreadCompletion(thread, inboxOptions)
+      ) {
+        unread.add(thread);
+      }
+      if (ownerState === "problem") {
+        // A failed run outranks the check-in: the owner's row already reads Failed.
+        const missedCheckIn =
+          resolveInboxThreadState(thread, inboxOptions) === "problem"
+            ? null
+            : resolveOwnerReceipt(thread, { now, isWorking: input.isWorking });
+        problems.push({ thread, missedCheckInAt: missedCheckIn?.at ?? null });
+      }
       owners.push(thread);
       // Menus and swipes offer Wake while the check-in is ahead, in the list and in search.
-      if (supportsSnooze && effectiveSnoozed(thread, { now })) snoozedOwners.add(thread);
+      if (snoozedOwner) snoozedOwners.add(thread);
       continue;
     }
     if (supportsSnooze && effectiveSnoozed(thread, { now })) {
@@ -1277,9 +1826,24 @@ export function buildThreadListV2Items(input: {
       continue;
     }
     const isWorkingFn = input.isWorking ?? isThreadWorking;
+    const inboxState =
+      unifiedInbox && !settledNow ? resolveInboxThreadState(thread, inboxOptions) : null;
+    if (inboxState === "answered") answered.push(thread);
+    if (inboxState === "problem") problems.push({ thread, missedCheckInAt: null });
+    if (
+      unifiedInbox &&
+      !settledNow &&
+      inboxState === null &&
+      hasUnseenThreadCompletion(thread, inboxOptions)
+    ) {
+      unread.add(thread);
+    }
     if (settledNow) {
       settled.push(thread);
+    } else if (inboxState === "awaiting") {
+      awaiting.push(thread);
     } else if (
+      !unifiedInbox &&
       workingShelfEnabled &&
       !isWorkingFn(thread) &&
       isThreadNeedsAttention(thread, {
@@ -1298,14 +1862,24 @@ export function buildThreadListV2Items(input: {
   }
 
   const ownerOptions = { now, isWorking: input.isWorking };
-  // The shelf sorts by these check-ins, and rows show the same ones.
+  // The shelf sorts by these check-ins, and rows show the same ones. An owner keeps its look
+  // while it lists under Waiting on you.
   const ownerReceipts = new Map(
-    owners.map((thread) => [thread, resolveOwnerReceipt(thread, ownerOptions)] as const),
+    [...owners, ...awaitingOwners].map(
+      (thread) => [thread, resolveOwnerReceipt(thread, ownerOptions)] as const,
+    ),
   );
   const ownerItemFields = (thread: EnvironmentThreadShell) =>
     ownerReceipts.has(thread)
       ? { owner: true as const, ownerReceipt: ownerReceipts.get(thread) ?? null }
       : {};
+  const answeredThreads = new Set(answered);
+  const inboxItemFields = (thread: EnvironmentThreadShell) =>
+    answeredThreads.has(thread)
+      ? { answered: true as const }
+      : unread.has(thread)
+        ? { unread: true as const }
+        : {};
 
   if (rankedMatches !== null) {
     // Searching lists every match by rank across shelves, as the palette and
@@ -1334,7 +1908,9 @@ export function buildThreadListV2Items(input: {
         wokeAt: slim.has(thread) ? null : resolveThreadListV2WokeAt(thread, { now }),
         isLast: index === results.length - 1,
         ...ownerItemFields(thread),
+        ...inboxItemFields(thread),
       })),
+      inbox: null,
       hiddenSettledCount: 0,
       listedSettledThreads: [],
       attentionCount: 0,
@@ -1446,6 +2022,7 @@ export function buildThreadListV2Items(input: {
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
       ...ownerItemFields(thread),
+      ...inboxItemFields(thread),
     });
   }
   const workingShelfHeaderIndex = orderedWorking.length > 0 ? items.length : null;
@@ -1480,6 +2057,7 @@ export function buildThreadListV2Items(input: {
       pinned: true,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
+      ...inboxItemFields(thread),
     });
   }
   const activeHeaderIndex = orderedActive.length > 0 ? items.length : null;
@@ -1491,6 +2069,7 @@ export function buildThreadListV2Items(input: {
       pinned: false,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
+      ...inboxItemFields(thread),
     });
   }
   const snoozedShelfHeaderIndex = orderedSnoozed.length > 0 ? items.length : null;
@@ -1521,6 +2100,33 @@ export function buildThreadListV2Items(input: {
   }
   return {
     items,
+    inbox: unifiedInbox
+      ? buildThreadListV2Inbox({
+          awaiting,
+          answered,
+          problems,
+          inboxes: (input.inboxes ?? []).filter(
+            (inbox) => input.environmentId === null || inbox.environmentId === input.environmentId,
+          ),
+          threads: input.threads,
+          // A project filter narrows decision requests to its threads, as it narrows the list.
+          listedThreadKeys:
+            projectKeys === null
+              ? null
+              : new Set(listedThreads.map((thread) => `${thread.environmentId}:${thread.id}`)),
+          expanded: input.waitingShelfExpanded !== false,
+          selectedThreadKey,
+          toItem: (thread) => ({
+            thread,
+            variant: "card",
+            snoozed: false,
+            pinned: thread.pinnedAt != null,
+            wokeAt: resolveThreadListV2WokeAt(thread, { now }),
+            isLast: false,
+            ...ownerItemFields(thread),
+          }),
+        })
+      : null,
     hiddenSettledCount: Math.max(0, settledTotal - pagedSettled.length),
     listedSettledThreads: listedSettled,
     attentionCount: orderedAttention.length,

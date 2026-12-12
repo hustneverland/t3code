@@ -17,6 +17,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { canSnooze, resolveSnoozePresets } from "@t3tools/client-runtime/state/thread-settled";
 import {
   CommandId,
+  DecisionRequestId,
   EnvironmentId,
   MessageId,
   OrchestrationV2ThreadShell,
@@ -25,6 +26,8 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  type CenterApprovalCard,
+  type DecisionRequest,
 } from "@t3tools/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -33,7 +36,9 @@ import { m } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
+import { formatMessageTimestamp } from "./messageTimestamp";
 import {
+  approvalCardTimeLeftLabel,
   buildThreadListV2Items,
   buildThreadListV2ListItems,
   getThreadListV2OrderedSection,
@@ -54,6 +59,7 @@ import {
   threadListV2RowAccessibilityLabel,
   threadListV2ShowMoreAccessibilityLabel,
   threadHasUnseenCompletion,
+  type ThreadListV2InboxSource,
   type ThreadListV2ListItem,
 } from "./threadListV2";
 
@@ -2945,5 +2951,519 @@ describe("Pinned and Recent shelves fold", () => {
         (thread) => thread.id,
       ),
     ).toEqual(["pinned-a", "pinned-b"]);
+  });
+});
+
+describe("Unified inbox", () => {
+  const running = {
+    status: "running" as const,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: NOW,
+  };
+  const june1 = (time: string) => `2026-06-01T${time}:00.000Z`;
+  const ranUntil = (completedAt: string, status: "completed" | "failed" = "completed") => ({
+    runId: RunId.make(`run-${completedAt}`),
+    status,
+    requestedAt: june1("00:00"),
+    startedAt: june1("00:00"),
+    completedAt,
+    assistantMessageId: null,
+  });
+  /** A thread on a server that tracks the user's chain; it has read everything unless told otherwise. */
+  const thread = (id: string, input: Partial<EnvironmentThreadShell> = {}) =>
+    makeThread({
+      id: ThreadId.make(id),
+      title: id,
+      createdAt: june1("00:00"),
+      lastVisitedAt: june1("23:59"),
+      userChainCompletedAt: null,
+      latestRunInUserChain: false,
+      ...input,
+    });
+  /** The user asked, the answer landed at `completedAt`, and the last visit was before it. */
+  const answeredAt = (completedAt: string): Partial<EnvironmentThreadShell> => ({
+    latestRun: ranUntil(completedAt),
+    userChainCompletedAt: completedAt,
+    latestRunInUserChain: true,
+    lastVisitedAt: june1("01:00"),
+  });
+  const threads = [
+    thread("asks-approval", { hasPendingApprovals: true, pendingRequestAt: june1("23:00") }),
+    thread("pinned-question", {
+      pinnedAt: june1("00:00"),
+      hasPendingUserInput: true,
+      pendingRequestAt: june1("22:00"),
+    }),
+    thread("owner-approval", {
+      title: "【负责人·盯群】企微群值守",
+      hasPendingApprovals: true,
+      pendingRequestAt: june1("23:30"),
+    }),
+    thread("answered", answeredAt(june1("20:00"))),
+    thread("pinned-answered", { pinnedAt: june1("00:00"), ...answeredAt(june1("21:00")) }),
+    thread("owner-answered", { title: "【负责人】周报汇总", ...answeredAt(june1("19:00")) }),
+    thread("failed", {
+      latestRun: ranUntil(june1("18:00"), "failed"),
+      latestRunInUserChain: true,
+      lastVisitedAt: june1("17:00"),
+    }),
+    thread("owner-overdue", {
+      title: "【负责人】发版跟进",
+      snoozedAt: june1("09:00"),
+      snoozedUntil: june1("11:00"),
+    }),
+    // A scheduled run finished unread: nobody asked, so it only carries the unread dot.
+    thread("scheduled-done", {
+      latestRun: ranUntil(june1("22:00")),
+      lastVisitedAt: june1("21:00"),
+    }),
+    thread("working", { runtime: running }),
+    thread("read", { latestRun: ranUntil(june1("10:00")) }),
+    thread("snoozed-answered", {
+      snoozedUntil: "2026-06-03T00:00:00.000Z",
+      ...answeredAt(june1("20:00")),
+    }),
+    thread("settled-answered", { settledOverride: "settled", ...answeredAt(june1("20:00")) }),
+  ];
+  const request = (id: string, input: Partial<DecisionRequest> = {}): DecisionRequest => ({
+    id: DecisionRequestId.make(id),
+    threadId: ThreadId.make("owner-answered"),
+    raisedByThreadId: ThreadId.make("owner-answered"),
+    title: `decide ${id}`,
+    reason: "only you can",
+    category: "other",
+    recommendation: "wait",
+    options: ["now", "later"],
+    externalRef: null,
+    deadlineAt: null,
+    createdAt: june1("22:30"),
+    ...input,
+  });
+  const card = (inboxId: number, expiresAt: string): CenterApprovalCard => ({
+    cardId: `ac-${inboxId}`,
+    inboxId,
+    title: `card ${inboxId}`,
+    summary: "ship it",
+    options: [
+      { key: "a", label: "Agree" },
+      { key: "b", label: "Later" },
+    ],
+    expiresAt,
+    createdAt: june1("23:00"),
+  });
+  const inbox = (input: Partial<ThreadListV2InboxSource> = {}): ThreadListV2InboxSource => ({
+    environmentId,
+    decisionRequests: [
+      request("call"),
+      request("money", { category: "money", createdAt: june1("23:50") }),
+      request("joined", { externalRef: "center:inbox:3868", recommendation: "agree" }),
+    ],
+    approvalCards: [card(3900, "2026-06-02T02:00:00.000Z"), card(3868, "2026-06-02T00:12:30.000Z")],
+    approvalSync: { configured: true, syncedAt: june1("23:59"), failing: false },
+    ...input,
+  });
+  const build = (input: Partial<Parameters<typeof buildThreadListV2Items>[0]> = {}) =>
+    buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfExpanded: true,
+      unifiedInboxEnabled: true,
+      inboxes: [inbox()],
+      ...input,
+    });
+  const list = (
+    layout: ReturnType<typeof buildThreadListV2Items>,
+    input: Partial<Parameters<typeof buildThreadListV2ListItems>[0]> = {},
+  ) =>
+    buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      inbox: layout.inbox,
+      attentionCount: layout.attentionCount,
+      attentionVisibleCount: layout.attentionVisibleCount,
+      attentionShelfHeaderIndex: layout.attentionShelfHeaderIndex,
+      ownerCount: layout.ownerCount,
+      ownerVisibleCount: layout.ownerVisibleCount,
+      ownerShelfHeaderIndex: layout.ownerShelfHeaderIndex,
+      ownerAwaitingCount: layout.ownerAwaitingCount,
+      workingCount: layout.workingCount,
+      workingVisibleCount: layout.workingVisibleCount,
+      workingShelfExpanded: true,
+      workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+      pinnedCount: layout.pinnedCount,
+      pinnedHeaderIndex: layout.pinnedHeaderIndex,
+      activeCount: layout.activeCount,
+      activeHeaderIndex: layout.activeHeaderIndex,
+      snoozedCount: layout.snoozedCount,
+      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+      settledCount: layout.settledCount,
+      settledShelfExpanded: true,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+      snoozeLabelNow: NOW,
+      ...input,
+    });
+  const tokens = (items: ReadonlyArray<ThreadListV2ListItem>) =>
+    items.map((item) =>
+      item.type === "v2-thread"
+        ? item.item.thread.id
+        : item.type === "v2-decision-request"
+          ? `request:${item.request.id}`
+          : item.type === "v2-approval-card"
+            ? `card:${item.card.inboxId}`
+            : item.type === "v2-inbox-reference"
+              ? `${item.kind}:${item.thread.id}`
+              : item.key,
+    );
+
+  it("leads with what waits on the user, lifting owners and pinned threads, then folds the rest into two lines", () => {
+    const layout = build();
+    expect(
+      tokens(list(layout, { answeredShelfExpanded: true, problemsShelfExpanded: true })),
+    ).toEqual([
+      "v2-waiting-shelf",
+      // Approval cards by the nearest deadline; the request with card 3868's center id joins it.
+      "card:3868",
+      "card:3900",
+      "request:money",
+      // Then the longest wait first, threads and ordinary requests alike.
+      "pinned-question",
+      "request:call",
+      "asks-approval",
+      "owner-approval",
+      "v2-inbox-fold:answered",
+      "answered:pinned-answered",
+      "answered:answered",
+      "answered:owner-answered",
+      "v2-inbox-fold:problems",
+      "problems:failed",
+      "problems:owner-overdue",
+      "v2-owner-shelf",
+      "owner-overdue",
+      "owner-answered",
+      "v2-working-shelf",
+      "working",
+      "v2-pinned-divider",
+      "pinned-answered",
+      "v2-active-divider",
+      "scheduled-done",
+      "answered",
+      "failed",
+      "read",
+      "v2-snoozed-shelf",
+      "v2-settled-shelf",
+      "settled-answered",
+    ]);
+    expect(layout.inbox?.waitingCount).toBe(7);
+    // The lifted owner leaves its shelf's count and keeps its owner look under Waiting on you.
+    expect(layout.ownerCount).toBe(2);
+    expect(layout.ownerAwaitingCount).toBe(0);
+    expect(layout.pinnedCount).toBe(1);
+    expect(layout.attentionCount).toBe(0);
+    const waitingOwner = layout.inbox?.waiting.find(
+      (entry) => entry.kind === "thread" && entry.item.thread.id === "owner-approval",
+    );
+    expect(waitingOwner).toMatchObject({ item: { owner: true, pinned: false } });
+
+    // Both lines are folded until opened, and each still counts its threads.
+    expect(tokens(list(layout)).filter((token) => token.includes(":"))).toEqual([
+      "card:3868",
+      "card:3900",
+      "request:money",
+      "request:call",
+      "v2-inbox-fold:answered",
+      "v2-inbox-fold:problems",
+    ]);
+    expect(list(layout).filter((item) => item.type === "v2-inbox-fold")).toMatchObject([
+      { kind: "answered", count: 3, summary: null, expanded: false },
+      { kind: "problems", count: 2, summary: "Failed", expanded: false },
+    ]);
+  });
+
+  it("marks answers where the thread stays, dots results nobody asked for, and classifies nothing parked", () => {
+    const layout = build();
+    const flags = Object.fromEntries(
+      layout.items.map((item) => [
+        item.thread.id,
+        { answered: item.answered === true, unread: item.unread === true },
+      ]),
+    );
+    expect(flags).toMatchObject({
+      answered: { answered: true, unread: false },
+      "pinned-answered": { answered: true, unread: false },
+      "owner-answered": { answered: true, unread: false },
+      "scheduled-done": { answered: false, unread: true },
+      failed: { answered: false, unread: false },
+      "owner-overdue": { answered: false, unread: false },
+      read: { answered: false, unread: false },
+      // Settled and snoozed threads stay where they were, unmarked.
+      "settled-answered": { answered: false, unread: false },
+    });
+    expect(layout.snoozedCount).toBe(1);
+    expect(layout.inbox?.problems).toEqual([
+      { thread: threads.find((entry) => entry.id === "failed"), missedCheckInAt: null },
+      {
+        thread: threads.find((entry) => entry.id === "owner-overdue"),
+        missedCheckInAt: june1("11:00"),
+      },
+    ]);
+    expect(
+      list(layout, { problemsShelfExpanded: true })
+        .filter((item) => item.type === "v2-inbox-reference")
+        .map((item) => item.detail),
+    ).toEqual([
+      "Failed",
+      `Check-in at ${formatMessageTimestamp(june1("11:00"), Date.parse(NOW))} passed with no word`,
+    ]);
+
+    // An owner whose next check-in is still ahead is snoozed, so its unread answer is not listed.
+    const ownerWithCheckInAhead = thread("owner-ahead", {
+      title: "【负责人】下次回执",
+      snoozedUntil: "2026-06-03T00:00:00.000Z",
+      ...answeredAt(june1("20:00")),
+    });
+    const parked = build({ threads: [ownerWithCheckInAhead], inboxes: [] });
+    expect(parked.inbox).toMatchObject({ waitingCount: 0, answered: [], problems: [] });
+    expect(parked.items).toMatchObject([{ owner: true, snoozed: true }]);
+    expect(parked.items[0]?.answered).toBeUndefined();
+  });
+
+  it("is today's list while the setting or the Working shelf is off", () => {
+    const today = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfExpanded: true,
+    });
+    const off = build({ unifiedInboxEnabled: false });
+    expect(off).toEqual(today);
+    expect(off.inbox).toBeNull();
+    expect(tokens(list(off)).slice(0, 6)).toEqual([
+      "v2-attention-shelf",
+      "asks-approval",
+      "pinned-question",
+      // Needs attention also holds the failed run and every unread completion.
+      "failed",
+      "scheduled-done",
+      "pinned-answered",
+    ]);
+
+    // Needs attention needs the Working shelf, and so does the inbox that replaces it.
+    const noWorkingShelf = build({ workingShelfEnabled: false });
+    expect(noWorkingShelf).toEqual(
+      buildThreadListV2Items({
+        threads,
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        workingShelfExpanded: true,
+      }),
+    );
+    expect(noWorkingShelf.inbox).toBeNull();
+  });
+
+  it("folds Waiting on you to the open thread, and reads as one line when nothing waits", () => {
+    const folded = build({
+      waitingShelfExpanded: false,
+      selectedThreadKey: `${environmentId}:asks-approval`,
+    });
+    expect(tokens(list(folded, { waitingShelfExpanded: false })).slice(0, 3)).toEqual([
+      "v2-waiting-shelf",
+      "asks-approval",
+      "v2-inbox-fold:answered",
+    ]);
+    expect(list(folded, { waitingShelfExpanded: false })[0]).toMatchObject({
+      count: 7,
+      expanded: false,
+    });
+
+    const quiet = build({
+      threads: [thread("read"), thread("answered", answeredAt(june1("20:00")))],
+      inboxes: [],
+    });
+    expect(tokens(list(quiet))).toEqual([
+      "v2-waiting-empty",
+      "v2-inbox-fold:answered",
+      "v2-active-divider",
+      "answered",
+      "read",
+    ]);
+
+    // An empty list keeps its own empty state instead of the one line.
+    expect(list(build({ threads: [], inboxes: [] }))).toEqual([]);
+  });
+
+  it("drops the inbox sections while searching, and results keep their marks and owner look", () => {
+    const search = build({ searchQuery: "企微群值守" });
+    expect(search.inbox).toBeNull();
+    expect(search.items.map((item) => item.thread.id)).toEqual(["owner-approval"]);
+    expect(search.items[0]).toMatchObject({ owner: true });
+    expect(tokens(list(search))).toEqual(["owner-approval"]);
+
+    expect(build({ searchQuery: "pinned-answered" }).items[0]).toMatchObject({ answered: true });
+  });
+
+  it("scopes requests and cards to the environment and requests to the project filter", () => {
+    const elsewhere = EnvironmentId.make("environment-2");
+    const projectId = ProjectId.make("project-other");
+    const scoped = [
+      // Both have waited less long than the requests below.
+      thread("in-project", {
+        projectId,
+        hasPendingApprovals: true,
+        pendingRequestAt: june1("23:00"),
+      }),
+      thread("other-project", { hasPendingApprovals: true, pendingRequestAt: june1("23:00") }),
+    ];
+    const inboxes = [
+      inbox({
+        decisionRequests: [
+          request("in-project", { threadId: ThreadId.make("in-project") }),
+          request("other-project", { threadId: ThreadId.make("other-project") }),
+        ],
+        approvalCards: [card(1, "2026-06-02T01:00:00.000Z")],
+      }),
+      inbox({
+        environmentId: elsewhere,
+        decisionRequests: [request("elsewhere")],
+        approvalCards: [],
+      }),
+    ];
+    const waiting = (input: Partial<Parameters<typeof buildThreadListV2Items>[0]>) =>
+      build({ threads: scoped, inboxes, ...input }).inbox?.waiting.map((entry) =>
+        entry.kind === "thread" ? entry.item.thread.id : entry.key,
+      );
+    expect(waiting({})).toHaveLength(6);
+    expect(waiting({ environmentId })).not.toContain(`decision-request:${elsewhere}:elsewhere`);
+    // A card belongs to no project, so a project filter keeps it and narrows the rest.
+    expect(waiting({ projectRefs: [{ environmentId, projectId }] })).toEqual([
+      `approval-card:${environmentId}:ac-1`,
+      `decision-request:${environmentId}:in-project`,
+      "in-project",
+    ]);
+  });
+
+  it("resolves card text on the list's clock and reports a center that stopped answering", () => {
+    const layout = build({
+      inboxes: [
+        inbox({ approvalSync: { configured: true, syncedAt: june1("23:40"), failing: true } }),
+        // Unconfigured centers say nothing; the oldest failing read dates the cards.
+        inbox({
+          environmentId: EnvironmentId.make("environment-2"),
+          decisionRequests: [],
+          approvalCards: [],
+          approvalSync: { configured: false, syncedAt: null, failing: false },
+        }),
+      ],
+    });
+    const items = list(layout);
+    expect(items.find((item) => item.type === "v2-approval-card")).toMatchObject({
+      tagLabel: "Approval card · 12 min left",
+      // The owner thread that raised the same decision is named without its prefix.
+      sourceLabels: ["DingTalk card", "Center ticket", "周报汇总"],
+      recommendation: "agree",
+      threadId: "owner-answered",
+    });
+    expect(
+      items.filter((item) => item.type === "v2-decision-request").map((item) => item.tagLabel),
+    ).toEqual(["Red line · Money out", "Waiting for your call"]);
+    expect(items.find((item) => item.type === "v2-decision-request")).toMatchObject({
+      tier: "red",
+      waitedLabel: "Waited 10m",
+    });
+    expect(items.find((item) => item.type === "v2-center-sync")).toMatchObject({
+      label: `Center synced at ${formatMessageTimestamp(june1("23:40"), Date.parse(NOW))}`,
+    });
+    // A thread this client has not loaded still gets a source chip.
+    const unknownSource = list(
+      build({
+        inboxes: [
+          inbox({
+            decisionRequests: [
+              request("joined", {
+                externalRef: "center:inbox:3868",
+                threadId: ThreadId.make("not-loaded"),
+              }),
+            ],
+          }),
+        ],
+      }),
+    ).find((item) => item.type === "v2-approval-card" && item.card.inboxId === 3868);
+    expect(unknownSource).toMatchObject({
+      sourceLabels: ["DingTalk card", "Center ticket", "Owner thread"],
+    });
+
+    const nowMs = Date.parse(NOW);
+    const leftIn = (ms: number) =>
+      approvalCardTimeLeftLabel(new Date(nowMs + ms).toISOString(), nowMs);
+    expect([0, 30_000, 59 * 60_000, 60 * 60_000, 25 * 3_600_000].map(leftIn)).toEqual([
+      "Expired",
+      "1 min left",
+      "59 min left",
+      "1 h left",
+      "1 d left",
+    ]);
+  });
+
+  it("keeps a card across a snapshot that changes nothing it shows, and redraws one that does", () => {
+    const before = list(build());
+    // Every snapshot decodes new request and card objects.
+    const rebuilt = list(
+      build({
+        inboxes: [
+          inbox({
+            decisionRequests: inbox().decisionRequests.map((entry) => ({ ...entry })),
+            approvalCards: inbox().approvalCards.map((entry) => ({ ...entry })),
+          }),
+        ],
+      }),
+    );
+    expect(rebuilt.map((item) => item.key)).toEqual(before.map((item) => item.key));
+    expect(
+      rebuilt.every((item, index) => threadListV2ListItemsAreEqual(before[index]!, item)),
+    ).toBe(true);
+
+    const changed = (inboxes: ReadonlyArray<ThreadListV2InboxSource>, clock = NOW) => {
+      const next = list(build({ inboxes }), { snoozeLabelNow: clock });
+      return next.flatMap((item, index) =>
+        threadListV2ListItemsAreEqual(before[index]!, item) ? [] : [item.key],
+      );
+    };
+    expect(
+      changed([
+        inbox({
+          decisionRequests: inbox().decisionRequests.map((entry) =>
+            entry.id === "call" ? { ...entry, recommendation: "go" } : entry,
+          ),
+        }),
+      ]),
+    ).toEqual([`v2-decision-request:${environmentId}:call`]);
+    // A minute later only the inbox rows that show a clock change redraw. (Thread rows follow
+    // the list's clock for their snooze presets, as before.)
+    expect(
+      changed([inbox()], "2026-06-02T00:01:00.000Z").filter((key) => !key.startsWith("v2-thread:")),
+    ).toEqual([
+      `v2-approval-card:${environmentId}:ac-3868`,
+      // Two hours left becomes one at 1 h 59 min.
+      `v2-approval-card:${environmentId}:ac-3900`,
+      `v2-decision-request:${environmentId}:money`,
+    ]);
+
+    const [unmarked] = list(build({ threads: [thread("answered")], inboxes: [] })).filter(
+      (item) => item.type === "v2-thread",
+    );
+    const [marked] = list(
+      build({ threads: [thread("answered", answeredAt(june1("20:00")))], inboxes: [] }),
+    ).filter((item) => item.type === "v2-thread");
+    expect(threadListV2ListItemsAreEqual(unmarked!, { ...unmarked!, item: marked!.item })).toBe(
+      false,
+    );
   });
 });

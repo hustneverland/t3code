@@ -106,6 +106,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`organization`,
     msg({ context: "settings search keyword" })`sidebar`,
     msg({ context: "settings search keyword" })`working section`,
+    msg({ context: "settings search keyword" })`unified inbox`,
+    msg({ context: "settings search keyword" })`waiting on you`,
     msg({ context: "settings search keyword" })`new threads`,
     msg({ context: "settings search keyword" })`last project`,
   ],

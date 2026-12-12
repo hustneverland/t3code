@@ -74,6 +74,7 @@ import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-ato
 import { DEFAULT_THREAD_ROW_PERMISSIONS } from "../../state/thread-row-permissions";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
+import { useUnifiedInboxes } from "../../state/unified-inbox";
 import { useThreadRowLayout } from "../threads/thread-row-layout";
 import {
   ThreadListV2AttentionShelfHeader,
@@ -87,10 +88,16 @@ import {
   ThreadListV2SnoozedShelfHeader,
   ThreadListV2WorkingShelfHeader,
 } from "../threads/thread-list-v2-items";
+import {
+  ThreadListV2InboxRow,
+  ThreadListV2ReplyKeyboardSpacer,
+} from "../threads/thread-list-v2-inbox-items";
+import { revealListItemAboveKeyboard } from "../threads/revealAboveKeyboard";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import {
+  isThreadListV2InboxListItem,
   threadListV2ListItemsAreEqual,
   THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
@@ -98,6 +105,7 @@ import {
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
+import type { OpenThread } from "./HostPressurePill";
 import {
   buildHomeProjectScopes,
   findHomeProjectScope,
@@ -138,6 +146,8 @@ interface HomeScreenProps {
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
+  /** Opens a thread by id, for an inbox card whose thread's shell may not be loaded. */
+  readonly onOpenThread: OpenThread;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -409,6 +419,10 @@ export function HomeScreen(props: HomeScreenProps) {
     ownerShelfExpanded,
     pinnedShelfExpanded,
     recentShelfExpanded,
+    unifiedInboxEnabled,
+    waitingShelfExpanded,
+    answeredShelfExpanded,
+    problemsShelfExpanded,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
@@ -416,7 +430,12 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleOwnerShelf,
     togglePinnedShelf,
     toggleRecentShelf,
+    toggleWaitingShelf,
+    toggleAnsweredShelf,
+    toggleProblemsShelf,
   } = useThreadListV2ShelfPreferences();
+  // The inbox needs the Working shelf, as Needs attention does, so nothing is asked without it.
+  const inboxes = useUnifiedInboxes(unifiedInboxEnabled && workingShelfEnabled);
   const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
@@ -458,6 +477,11 @@ export function HomeScreen(props: HomeScreenProps) {
     pendingOrder,
     shelfPreferencesLoaded,
     workingShelfEnabled,
+    unifiedInboxEnabled,
+    inboxes,
+    waitingShelfExpanded,
+    answeredShelfExpanded,
+    problemsShelfExpanded,
     workingShelfExpanded,
     attentionShelfExpanded,
     ownerShelfExpanded,
@@ -489,6 +513,22 @@ export function HomeScreen(props: HomeScreenProps) {
   }, [activateVisibleRows, swipeEnabled, threadListV2Items]);
 
   const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {
+    if (isThreadListV2InboxListItem(item)) {
+      return (
+        <ThreadListV2InboxRow
+          item={item}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+          onToggleWaitingShelf={toggleWaitingShelf}
+          onToggleAnsweredShelf={toggleAnsweredShelf}
+          onToggleProblemsShelf={toggleProblemsShelf}
+          onOpenThread={props.onOpenThread}
+          onSelectThread={selectThread}
+          onRevealItem={(target) =>
+            revealListItemAboveKeyboard(listRef.current, target, contentTopInset)
+          }
+        />
+      );
+    }
     if (item.type === "v2-pending") {
       const pendingScopeKey = scopedProjectKey(
         item.pendingTask.environmentId,
@@ -620,6 +660,8 @@ export function HomeScreen(props: HomeScreenProps) {
         snoozeWakeLabelText={item.snoozeWakeLabelText}
         timeLabel={item.timeLabel}
         owner={item.owner}
+        answered={item.item.answered}
+        unread={item.item.unread}
         showTrailingDivider={item.showTrailingDivider}
         project={projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}
         providerInstance={resolveProviderInstance(thread)}
@@ -700,7 +742,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
-    threadListV2Layout.settledCount > 0;
+    threadListV2Layout.settledCount > 0 ||
+    // A decision request or approval card can wait with no thread listed.
+    (threadListV2Layout.inbox?.waitingCount ?? 0) > 0;
   // A hidden list gets no layout, so it never reports its rows as laid out.
   const hasRowsToLayOut = props.visible && hasAnyThreads && threadListV2Items.length > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the native launch splash, which is outside React, until the rows are gone or this list unmounts; a layout effect runs before the splash hides in this commit
@@ -873,20 +917,23 @@ export function HomeScreen(props: HomeScreenProps) {
                 // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                 ListHeaderComponentStyle={{ zIndex: 1 }}
                 ListFooterComponent={
-                  settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0 ? (
-                    <ThreadListV2ShowMoreRow
-                      hiddenCount={threadListV2Layout.hiddenSettledCount}
-                      {...(olderSettledShelf.loading
-                        ? { state: "loading" as const }
-                        : olderSettledShelf.failed
-                          ? { state: "failed" as const }
-                          : {})}
-                      onPress={() => {
-                        olderSettledShelf.retry();
-                        showMoreSettled();
-                      }}
-                    />
-                  ) : null
+                  <>
+                    {settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0 ? (
+                      <ThreadListV2ShowMoreRow
+                        hiddenCount={threadListV2Layout.hiddenSettledCount}
+                        {...(olderSettledShelf.loading
+                          ? { state: "loading" as const }
+                          : olderSettledShelf.failed
+                            ? { state: "failed" as const }
+                            : {})}
+                        onPress={() => {
+                          olderSettledShelf.retry();
+                          showMoreSettled();
+                        }}
+                      />
+                    ) : null}
+                    <ThreadListV2ReplyKeyboardSpacer />
+                  </>
                 }
                 ListEmptyComponent={v2ListEmpty}
                 style={{ flex: 1 }}

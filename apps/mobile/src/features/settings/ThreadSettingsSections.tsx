@@ -212,6 +212,8 @@ export function WorkingSectionSettings() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const workingShelfEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
+  const unifiedInboxEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.threadListUnifiedInboxEnabled !== false;
 
   return (
     <View className="gap-3">
@@ -222,6 +224,19 @@ export function WorkingSectionSettings() {
           value={workingShelfEnabled}
           onValueChange={(value) => {
             void savePreferences({ workingShelfEnabled: value });
+          }}
+        />
+        {/* The inbox replaces Needs attention, which only exists with the Working section. */}
+        <SettingsSwitchRow
+          icon="bell.badge"
+          label={gt({
+            context: "setting label, the thread list's Waiting on you section",
+          })`Unified inbox`}
+          subtitle={gt`Show only what waits on you at the top; fold answers and problems into one line each. Turn off to bring back Needs attention.`}
+          value={unifiedInboxEnabled}
+          disabled={!workingShelfEnabled}
+          onValueChange={(value) => {
+            void savePreferences({ threadListUnifiedInboxEnabled: value });
           }}
         />
       </SettingsSection>

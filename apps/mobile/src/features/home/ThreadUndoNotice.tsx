@@ -18,13 +18,14 @@ import {
 } from "../layout/workspace/WorkspaceTabsContext";
 import { FabTopContext } from "./FabScrollContext";
 import { HostPressurePill, type OpenThread } from "./HostPressurePill";
+import { dismissListNotice, readListNotice, useListNotice } from "./list-notice";
 import {
   dismissThreadUndoNotice,
   readThreadUndoNotice,
   useThreadUndoNotice,
 } from "./thread-undo-notice";
 
-/** The bottom notice slot: an undo while one is offered, otherwise the machine load pill. */
+/** The bottom notice slot: an undo while one is offered, then a list notice, else the machine load pill. */
 export function ThreadUndoNotice(props: {
   readonly visible: boolean;
   readonly onOpenThread: OpenThread;
@@ -32,6 +33,7 @@ export function ThreadUndoNotice(props: {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const notice = useThreadUndoNotice();
+  const listNotice = useListNotice();
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
   const rootMetrics = useNativeLayoutMetrics();
@@ -54,8 +56,9 @@ export function ThreadUndoNotice(props: {
         : 16
       : 8;
   // Replacing a notice must also cancel the native gesture tracking the old one.
-  const [instance, setInstance] = useState({ notice, key: 0 });
-  if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
+  const shown = notice ?? listNotice;
+  const [instance, setInstance] = useState({ shown, key: 0 });
+  if (instance.shown !== shown) setInstance({ shown, key: instance.key + 1 });
   if (!props.visible) return null;
   const foldedResting =
     rootMetrics?.hasHinge &&
@@ -95,7 +98,18 @@ export function ThreadUndoNotice(props: {
       pointerEvents="box-none"
     >
       {notice === null ? (
-        <HostPressurePill onOpenThread={props.onOpenThread} />
+        listNotice === null ? (
+          <HostPressurePill onOpenThread={props.onOpenThread} />
+        ) : (
+          <Toast
+            message={listNotice.message}
+            tone="success"
+            dismissMode="swipe"
+            onDismiss={() => {
+              if (readListNotice() === listNotice) dismissListNotice();
+            }}
+          />
+        )
       ) : (
         <Toast
           message={

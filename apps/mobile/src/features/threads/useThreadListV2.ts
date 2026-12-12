@@ -82,6 +82,11 @@ export function useThreadListV2(input: {
   readonly pendingOrder: LayoutInput["pendingOrder"];
   readonly shelfPreferencesLoaded: boolean;
   readonly workingShelfEnabled: boolean;
+  readonly unifiedInboxEnabled: boolean;
+  readonly inboxes: NonNullable<LayoutInput["inboxes"]>;
+  readonly waitingShelfExpanded: boolean;
+  readonly answeredShelfExpanded: boolean;
+  readonly problemsShelfExpanded: boolean;
   readonly workingShelfExpanded: boolean;
   readonly attentionShelfExpanded: boolean;
   readonly ownerShelfExpanded: boolean;
@@ -173,6 +178,9 @@ export function useThreadListV2(input: {
         settledLimit: input.settledLimit,
         now: layoutTime,
         workingShelfEnabled,
+        unifiedInboxEnabled: input.unifiedInboxEnabled,
+        inboxes: input.inboxes,
+        waitingShelfExpanded: input.waitingShelfExpanded,
         workingShelfExpanded: input.workingShelfExpanded,
         attentionShelfExpanded: input.attentionShelfExpanded,
         ownerShelfExpanded: input.ownerShelfExpanded,
@@ -209,6 +217,9 @@ export function useThreadListV2(input: {
       input.settledLimit,
       layoutTime,
       workingShelfEnabled,
+      input.unifiedInboxEnabled,
+      input.inboxes,
+      input.waitingShelfExpanded,
       input.workingShelfExpanded,
       input.attentionShelfExpanded,
       input.ownerShelfExpanded,
@@ -249,6 +260,10 @@ export function useThreadListV2(input: {
       buildThreadListV2ListItems({
         items: layout.items,
         pendingTasks,
+        inbox: layout.inbox,
+        waitingShelfExpanded: input.waitingShelfExpanded,
+        answeredShelfExpanded: input.answeredShelfExpanded,
+        problemsShelfExpanded: input.problemsShelfExpanded,
         attentionCount: layout.attentionCount,
         attentionVisibleCount: layout.attentionVisibleCount,
         attentionShelfExpanded: input.attentionShelfExpanded,
@@ -284,6 +299,9 @@ export function useThreadListV2(input: {
     [
       layout,
       pendingTasks,
+      input.waitingShelfExpanded,
+      input.answeredShelfExpanded,
+      input.problemsShelfExpanded,
       input.attentionShelfExpanded,
       input.ownerShelfExpanded,
       input.workingShelfExpanded,

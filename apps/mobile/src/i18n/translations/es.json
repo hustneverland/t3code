@@ -838,6 +838,46 @@
       }
     ]
   ],
+  "ac2525bf1f6bcbe4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Asked for ", ["count"], " decision"],
+        "other": ["Asked for ", ["count"], " decisions"]
+      }
+    ]
+  ],
+  "9ebf39ac4e53d3a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to ask for ", ["count"], " decision"],
+        "other": ["Tried to ask for ", ["count"], " decisions"]
+      }
+    ]
+  ],
+  "63674467b9ce1015": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Withdrew ", ["count"], " decision request"],
+        "other": ["Withdrew ", ["count"], " decision requests"]
+      }
+    ]
+  ],
+  "727e5cda8b9fd41b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to withdraw ", ["count"], " decision request"],
+        "other": ["Tried to withdraw ", ["count"], " decision requests"]
+      }
+    ]
+  ],
   "f228a8b0988c3d29": [
     [
       "count",
@@ -10087,6 +10127,8 @@
   "5c596848e31e0797": "Aplicar los valores predeterminados de resolución automática",
   "6274c9c302ffafc6": "Barra lateral",
   "557a6e22489fb58d": "Sección En curso",
+  "bda3f96872289092": "Unified inbox",
+  "df7def46ce3f64d9": "Show only what waits on you at the top; fold answers and problems into one line each. Turn off to bring back Needs attention.",
   "bd96d1be6b0a3e4e": "Nuevos hilos",
   "9b342b6e545956b2": "Usar el último proyecto",
   "79f104850584367f": "Inicia los hilos nuevos en el último proyecto que usaste en este dispositivo.",
@@ -10353,6 +10395,8 @@
   "691d33ebe4725a4e": "organización",
   "35434155d8f79898": "barra lateral",
   "fd51645cde0e6cce": "sección en curso",
+  "8ac3ed6fed2b7e5b": "unified inbox",
+  "64b4ac4d2dd81e1a": "waiting on you",
   "f5de81fe9637381f": "nuevos hilos",
   "5622387b1ada1068": "último proyecto",
   "c51b91f33e09ec5c": "espacio de trabajo predeterminado",
@@ -11585,6 +11629,23 @@
   "fcbb0fb807f28ffe": "Mostrar cuenta del proveedor",
   "ee1504893044fff8": "Maximizar hilo",
   "97ef817cf428fd96": "Cerrar hilo",
+  "042580cac91dee2f": ["Recommendation: ", ["text"]],
+  "3281634864efba50": ["Why only you: ", ["text"]],
+  "6c955d02943c448e": "Go with the recommendation",
+  "c4811932b4ce0642": ["Go with the recommendation for \"", ["title"], "\": ", ["recommendation"]],
+  "ecc3ee782a3b82e5": "Reply",
+  "49642895425c08d6": "Open thread",
+  "9ec5b2e56a4c8568": "Reply to this request",
+  "dec1e06cb88d2fca": ["Copied \"", ["command"], "\". Send it to the approval bot in DingTalk."],
+  "730ffba23735b243": "Decide in DingTalk",
+  "440903cfee44ab5d": ["Answered ", ["count"]],
+  "a4a810a52883c1dc": ["Problems ", ["count"]],
+  "afa74b351d8088d9": "You asked, it answered, you have not looked",
+  "c5100fe185c49550": "Collapses the answered threads.",
+  "10e7b9a4bec109b9": "Expands the answered threads.",
+  "220a38bd8ba624d4": "Collapses the threads with problems.",
+  "ff74cfc9f8ae912c": "Expands the threads with problems.",
+  "3f3d43d4d8f7c4c6": "Nothing is waiting on you",
   "eaea9892f463184a": "Aprobación",
   "6e1d559a3856612e": "Respuesta",
   "9c1bd163f5d267d7": "Solicitud",
@@ -11592,6 +11653,7 @@
   "9a8534c8e2ca9b28": "Limitado",
   "99397759241e0b85": "Inactivo",
   "52faf41995975ee3": "Hecho",
+  "d4465a802beb1e56": "Answered",
   "ceaaa8a697aee9fd": "Objetivo",
   "768276567a03861e": "Resolver",
   "52bae2226f9ab016": "Eliminar",
@@ -11689,6 +11751,9 @@
   "4eee0e126aaba815": "Descartar notificación de reactivación",
   "3b5b5a99c61ce092": "Reactivado",
   "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
+  "df3a26cd9e92819a": ["Waiting on you · ", ["count"]],
+  "9ed7aa4928924aaf": "Collapses what is waiting on you.",
+  "7cd34530b12dd3a7": "Expands what is waiting on you.",
   "6e273cbecdaed47a": [["count"], " esperan tu respuesta"],
   "2901319785f41e37": ["Descartar ", ["title"]],
   "70989c70aca57392": "Sin enviar",
@@ -11819,6 +11884,25 @@
   "164bbd9b9664fea8": "Sin título",
   "93d802ce790d4044": "Informe atrasado",
   "8a7201b1460eee57": ["Próximo informe ", ["time"]],
+  "af1bdf6690c2e69d": "Money out",
+  "41cffb1052f5dd6f": "Sending to customers or outside",
+  "5e3838fd601599b3": "Irreversible deletion",
+  "1ad849b4a4f3a249": "Loosening security or permissions",
+  "7ddfc40148d19e1d": "Changing global rules or shared skills",
+  "c488a504b7f81d9b": "Your own statement",
+  "bbe0a0667bbb52d6": "Waiting for your call",
+  "964f0440d6f4afbd": ["Red line · ", ["category"]],
+  "69a211fe7ffb874e": "Expired",
+  "8d7622a260241b56": [["count"], " min left"],
+  "1df2ff3fac45aa00": [["count"], " h left"],
+  "eb95fd3c27778fc3": [["count"], " d left"],
+  "ce46833cd9c3466e": ["Check-in at ", ["time"], " passed with no word"],
+  "2c2664d240e80efb": ["Waited ", ["duration"]],
+  "7bf4542c44b4cf21": ["Approval card · ", ["timeLeft"]],
+  "c1988bc559018735": "DingTalk card",
+  "15b08e084040887d": "Center ticket",
+  "c4f08ece4669604b": "Owner thread",
+  "c6115c83a59919e1": ["Center synced at ", ["time"]],
   "9d8419ae066f8832": "Reordenar",
   "912fa18b4e5bb780": "Quitar de resueltos",
   "1fd83569bffef27c": "Cancelar posposición",

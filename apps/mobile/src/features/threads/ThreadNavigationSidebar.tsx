@@ -14,6 +14,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import type { OpenThread } from "../home/HostPressurePill";
+import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
@@ -42,6 +43,7 @@ import {
   type PendingNewTask,
 } from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
+import { useUnifiedInboxes } from "../../state/unified-inbox";
 import { useWorkspaceState } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useThreadListV2, useThreadListV2SnoozePresets } from "./useThreadListV2";
@@ -79,10 +81,16 @@ import {
   ThreadListV2SnoozedShelfHeader,
   ThreadListV2WorkingShelfHeader,
 } from "./thread-list-v2-items";
+import {
+  ThreadListV2InboxRow,
+  ThreadListV2ReplyKeyboardSpacer,
+} from "./thread-list-v2-inbox-items";
+import { revealListItemAboveKeyboard } from "./revealAboveKeyboard";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import { ThreadPrDemandProvider } from "../../state/thread-pr-demand";
 import {
+  isThreadListV2InboxListItem,
   isThreadListV2ListItem,
   threadListV2ListItemsAreEqual,
   THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
@@ -152,6 +160,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
+  const listRef = useRef<LegendListRef>(null);
   const sidebarScrollGesture = useNativeGesture();
   const {
     archiveThread,
@@ -272,6 +281,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     ownerShelfExpanded,
     pinnedShelfExpanded,
     recentShelfExpanded,
+    unifiedInboxEnabled,
+    waitingShelfExpanded,
+    answeredShelfExpanded,
+    problemsShelfExpanded,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
@@ -279,7 +292,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleOwnerShelf,
     togglePinnedShelf,
     toggleRecentShelf,
+    toggleWaitingShelf,
+    toggleAnsweredShelf,
+    toggleProblemsShelf,
   } = useThreadListV2ShelfPreferences();
+  // The inbox needs the Working shelf, as Needs attention does, so nothing is asked without it.
+  const inboxes = useUnifiedInboxes(unifiedInboxEnabled && workingShelfEnabled);
   const now = useThreadListNow(threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
@@ -321,6 +339,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     pendingOrder,
     shelfPreferencesLoaded,
     workingShelfEnabled,
+    unifiedInboxEnabled,
+    inboxes,
+    waitingShelfExpanded,
+    answeredShelfExpanded,
+    problemsShelfExpanded,
     workingShelfExpanded,
     attentionShelfExpanded,
     ownerShelfExpanded,
@@ -359,7 +382,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     }
   };
   // Destructure callback props; capturing all props would invalidate these row-closing handlers on unrelated changes.
-  const { onSelectThread, onOpenThreadPullRequests } = props;
+  const { onSelectThread, onOpenThread, onOpenThreadPullRequests } = props;
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const handleSelectThread = (thread: EnvironmentThreadShell) => {
@@ -413,6 +436,20 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     return false;
   };
   const renderListItem = ({ item }: { readonly item: SidebarListItem }) => {
+    if (isThreadListV2InboxListItem(item)) {
+      return (
+        <ThreadListV2InboxRow
+          item={item}
+          pane="sidebar"
+          onToggleWaitingShelf={toggleWaitingShelf}
+          onToggleAnsweredShelf={toggleAnsweredShelf}
+          onToggleProblemsShelf={toggleProblemsShelf}
+          onOpenThread={onOpenThread}
+          onSelectThread={handleSelectThread}
+          onRevealItem={(target) => revealListItemAboveKeyboard(listRef.current, target)}
+        />
+      );
+    }
     switch (item.type) {
       case "v2-pending": {
         const pendingScopeKey = scopedProjectKey(
@@ -472,6 +509,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             snoozeWakeLabelText={item.snoozeWakeLabelText}
             timeLabel={item.timeLabel}
             owner={item.owner}
+            answered={item.item.answered}
+            unread={item.item.unread}
             project={projectByKey.get(scopeKey) ?? null}
             providerInstance={resolveProviderInstance(thread)}
             providers={providersByEnvironmentId.get(thread.environmentId)}
@@ -704,6 +743,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
               <AnimatedLegendList
+                ref={listRef}
                 renderScrollComponent={NativeScrollView}
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
                 data={listItems}
@@ -732,6 +772,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
                 ListEmptyComponent={listEmpty}
+                ListFooterComponent={<ThreadListV2ReplyKeyboardSpacer />}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
@@ -762,6 +803,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             <GestureDetector gesture={sidebarScrollGesture}>
               {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The Android sidebar has no native header to register with. */}
               <AnimatedLegendList
+                ref={listRef}
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
                 data={listItems}
                 drawDistance={500}
@@ -785,6 +827,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
                 ListEmptyComponent={listEmpty}
+                ListFooterComponent={<ThreadListV2ReplyKeyboardSpacer />}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>

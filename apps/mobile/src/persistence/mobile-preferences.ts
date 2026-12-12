@@ -185,6 +185,8 @@ export interface Preferences {
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly workingShelfEnabled?: boolean;
+  /** Off brings back the Needs attention shelf in place of Waiting on you. */
+  readonly threadListUnifiedInboxEnabled?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
@@ -200,6 +202,9 @@ export interface Preferences {
   readonly threadListOwnerShelfExpanded?: boolean;
   readonly threadListPinnedShelfExpanded?: boolean;
   readonly threadListRecentShelfExpanded?: boolean;
+  readonly threadListWaitingShelfExpanded?: boolean;
+  readonly threadListAnsweredShelfExpanded?: boolean;
+  readonly threadListProblemsShelfExpanded?: boolean;
   readonly threadListFilters?: ThreadListFilters;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
@@ -290,6 +295,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     toolCallVisibility?: ToolCallVisibility;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     workingShelfEnabled?: boolean;
+    threadListUnifiedInboxEnabled?: boolean;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
@@ -301,6 +307,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListOwnerShelfExpanded?: boolean;
     threadListPinnedShelfExpanded?: boolean;
     threadListRecentShelfExpanded?: boolean;
+    threadListWaitingShelfExpanded?: boolean;
+    threadListAnsweredShelfExpanded?: boolean;
+    threadListProblemsShelfExpanded?: boolean;
     threadListFilters?: ThreadListFilters;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
@@ -464,6 +473,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
   }
+  if (typeof parsed.threadListUnifiedInboxEnabled === "boolean") {
+    preferences.threadListUnifiedInboxEnabled = parsed.threadListUnifiedInboxEnabled;
+  }
   if (typeof parsed.workflowQuestionKind === "string") {
     preferences.workflowQuestionKind = parsed.workflowQuestionKind;
   }
@@ -504,6 +516,15 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.threadListRecentShelfExpanded === "boolean") {
     preferences.threadListRecentShelfExpanded = parsed.threadListRecentShelfExpanded;
+  }
+  if (typeof parsed.threadListWaitingShelfExpanded === "boolean") {
+    preferences.threadListWaitingShelfExpanded = parsed.threadListWaitingShelfExpanded;
+  }
+  if (typeof parsed.threadListAnsweredShelfExpanded === "boolean") {
+    preferences.threadListAnsweredShelfExpanded = parsed.threadListAnsweredShelfExpanded;
+  }
+  if (typeof parsed.threadListProblemsShelfExpanded === "boolean") {
+    preferences.threadListProblemsShelfExpanded = parsed.threadListProblemsShelfExpanded;
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;

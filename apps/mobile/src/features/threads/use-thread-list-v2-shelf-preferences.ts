@@ -23,6 +23,14 @@ export function useThreadListV2ShelfPreferences() {
     loaded && preferencesResult.value.threadListPinnedShelfExpanded !== false;
   const recentShelfExpanded =
     loaded && preferencesResult.value.threadListRecentShelfExpanded !== false;
+  const unifiedInboxEnabled =
+    loaded && preferencesResult.value.threadListUnifiedInboxEnabled !== false;
+  const waitingShelfExpanded =
+    loaded && preferencesResult.value.threadListWaitingShelfExpanded !== false;
+  const answeredShelfExpanded =
+    loaded && preferencesResult.value.threadListAnsweredShelfExpanded === true;
+  const problemsShelfExpanded =
+    loaded && preferencesResult.value.threadListProblemsShelfExpanded === true;
 
   // Transforms read optimistic state so same-frame presses toggle twice.
   const toggleSnoozedShelf = () => {
@@ -83,6 +91,30 @@ export function useThreadListV2ShelfPreferences() {
       }),
     });
   };
+  const toggleWaitingShelf = () => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        threadListWaitingShelfExpanded: current.threadListWaitingShelfExpanded === false,
+      }),
+    });
+  };
+  const toggleAnsweredShelf = () => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        threadListAnsweredShelfExpanded: current.threadListAnsweredShelfExpanded !== true,
+      }),
+    });
+  };
+  const toggleProblemsShelf = () => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        threadListProblemsShelfExpanded: current.threadListProblemsShelfExpanded !== true,
+      }),
+    });
+  };
 
   return {
     loaded,
@@ -94,6 +126,10 @@ export function useThreadListV2ShelfPreferences() {
     ownerShelfExpanded,
     pinnedShelfExpanded,
     recentShelfExpanded,
+    unifiedInboxEnabled,
+    waitingShelfExpanded,
+    answeredShelfExpanded,
+    problemsShelfExpanded,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
@@ -101,5 +137,8 @@ export function useThreadListV2ShelfPreferences() {
     toggleOwnerShelf,
     togglePinnedShelf,
     toggleRecentShelf,
+    toggleWaitingShelf,
+    toggleAnsweredShelf,
+    toggleProblemsShelf,
   } as const;
 }

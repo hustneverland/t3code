@@ -194,6 +194,14 @@ const DONE_STATUS_LABEL: StatusLabel = {
   className: "text-adaptive-emerald-700-300",
   iconTintClassName: "accent-adaptive-emerald-700-300",
 };
+const ANSWERED_STATUS_LABEL: StatusLabel = {
+  label: msg({
+    context: "thread status: the user's question has an answer they have not opened",
+  })`Answered`,
+  icon: "text.bubble",
+  className: "text-adaptive-emerald-700-300",
+  iconTintClassName: "accent-adaptive-emerald-700-300",
+};
 
 // DM Sans has no tabular figures, so a ticking timer in it reflows the row every second.
 const TABULAR_DURATION_STYLE = {
@@ -369,7 +377,7 @@ const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
 function ThreadListV2Section(props: {
   readonly label: string;
   readonly pane?: "screen" | "sidebar";
-  readonly tone?: "default" | "attention" | "owner" | "snoozed" | "working";
+  readonly tone?: "default" | "attention" | "owner" | "snoozed" | "waiting" | "working";
   /** Short notes after the label, such as how many owners wait on the user. */
   readonly notes?: ReactNode;
   readonly disclosure?: {
@@ -381,6 +389,7 @@ function ThreadListV2Section(props: {
   };
 }) {
   const attention = props.tone === "attention";
+  const waiting = props.tone === "waiting";
   const snoozed = props.tone === "snoozed";
   const working = props.tone === "working" || props.tone === "owner";
   const sidebarPane = props.pane === "sidebar";
@@ -393,15 +402,17 @@ function ThreadListV2Section(props: {
       <Text
         className={cn(
           "text-xs font-t3-medium",
-          attention
-            ? "text-warning-foreground"
-            : sidebarPane
-              ? "text-drawer-foreground-muted"
-              : working
-                ? "text-primary-text"
-                : snoozed
-                  ? "text-foreground-secondary"
-                  : "text-foreground-tertiary",
+          waiting
+            ? "text-danger-foreground"
+            : attention
+              ? "text-warning-foreground"
+              : sidebarPane
+                ? "text-drawer-foreground-muted"
+                : working
+                  ? "text-primary-text"
+                  : snoozed
+                    ? "text-foreground-secondary"
+                    : "text-foreground-tertiary",
         )}
       >
         {props.label}
@@ -410,13 +421,15 @@ function ThreadListV2Section(props: {
       <View
         className={cn(
           "h-px flex-1",
-          attention
-            ? "bg-warning-border"
-            : snoozed || (working && !sidebarPane)
-              ? "bg-primary/20"
-              : sidebarPane
-                ? "bg-drawer-border"
-                : "bg-border",
+          waiting
+            ? "bg-danger-border"
+            : attention
+              ? "bg-warning-border"
+              : snoozed || (working && !sidebarPane)
+                ? "bg-primary/20"
+                : sidebarPane
+                  ? "bg-drawer-border"
+                  : "bg-border",
         )}
       />
       {props.disclosure ? (
@@ -600,6 +613,30 @@ export const ThreadListV2AttentionShelfHeader = memo(function ThreadListV2Attent
   props: ThreadListV2ShelfHeaderProps,
 ) {
   return <ThreadListV2ShelfHeader {...props} kind="attention" />;
+});
+
+/** The unified inbox's top section. It always shows how many entries wait. */
+export const ThreadListV2WaitingShelfHeader = memo(function ThreadListV2WaitingShelfHeader(
+  props: ThreadListV2ShelfHeaderProps,
+) {
+  const gt = useGT();
+  const label = gt`Waiting on you · ${{ count: props.count }}`;
+  return (
+    <ThreadListV2Section
+      label={label}
+      pane={props.pane}
+      tone="waiting"
+      disclosure={{
+        expanded: props.expanded,
+        disabled: props.disabled,
+        onToggle: props.onToggle,
+        accessibilityLabel: label,
+        accessibilityHint: props.expanded
+          ? gt`Collapses what is waiting on you.`
+          : gt`Expands what is waiting on you.`,
+      }}
+    />
+  );
 });
 
 /** Always shows its count, plus how many owners wait on the user. */
@@ -1061,6 +1098,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly snoozeWakeLabelText?: string;
   readonly timeLabel: string;
   readonly owner?: ThreadListV2OwnerRow | null;
+  /** Marks the row Answered in place of Done: the user's own question has an unopened answer. */
+  readonly answered?: boolean;
+  /** The list saw an unopened result here that the row's own visit check cannot see. */
+  readonly unread?: boolean;
   readonly snoozePresetMinute: string | undefined;
   readonly resolvedSnoozePresets: ReadonlyArray<SnoozePreset> | undefined;
   readonly project: EnvironmentProject | null;
@@ -1177,7 +1218,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);
-  const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  const isAnswered = status === "ready" && props.answered === true;
+  const isUnread =
+    status === "ready" &&
+    (isAnswered || props.unread === true || threadHasUnseenCompletion(thread));
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const showUnreadRedDot =
     isUnread ||
@@ -1188,6 +1232,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     status === "limited" ||
     showsWoke;
   const statusEntry =
+    (isAnswered ? ANSWERED_STATUS_LABEL : undefined) ??
     threadRowStatusLabel(status, {
       goalActive: thread.goal?.status === "active",
       unread: isUnread,
