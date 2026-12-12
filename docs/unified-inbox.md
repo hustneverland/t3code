@@ -22,22 +22,22 @@ SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'xingye_decision_req
 
 一行是一条"请本人拍板"的请求。同一会话可以有多条，互相独立。
 
-| 列                       | 类型      | 说明                                                                      |
-| ------------------------ | --------- | ------------------------------------------------------------------------- |
-| `id`                     | TEXT 主键 | `dr-` 加一个 UUID。撤回时用它。                                           |
-| `thread_id`              | TEXT 非空 | 卡片挂在哪个会话上。子代理发起的，挂到它最上层的那个列表里看得见的会话。  |
-| `raised_by_thread_id`    | TEXT 非空 | 实际发起的会话。不是子代理时等于 `thread_id`。                            |
-| `title`                  | TEXT 非空 | 要定什么。                                                                |
-| `reason`                 | TEXT 非空 | 为什么只能本人定。                                                        |
-| `category`               | TEXT 非空 | 类别，取值见下。                                                          |
-| `recommendation`         | TEXT 非空 | 发起方的建议。                                                            |
-| `options_json`           | TEXT 非空 | JSON 字符串数组，2 到 3 个选项，例如 `["等改完再补发","现在就补发"]`。    |
-| `external_ref`           | TEXT 可空 | 外部单号，例如 `center:inbox:3868`。和中心审批卡按它去重；没有就是 NULL。 |
-| `deadline_at`            | TEXT 可空 | 截止时间。                                                                |
-| `created_at`             | TEXT 非空 | 创建时间。                                                                |
-| `resolved_at`            | TEXT 可空 | 解决时间。**NULL 就是未解决。**                                           |
-| `resolution`             | TEXT 可空 | 解决方式，取值见下。未解决时是 NULL。                                     |
-| `resolved_by_message_id` | TEXT 可空 | 让它解决的那条本人消息的编号。撤回、归档这类没有消息的解决方式是 NULL。   |
+| 列                       | 类型      | 说明                                                                                                                   |
+| ------------------------ | --------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `id`                     | TEXT 主键 | `dr-` 加一个 UUID。撤回时用它。                                                                                        |
+| `thread_id`              | TEXT 非空 | 卡片挂在哪个会话上。子代理发起的，挂到它最上层的那个列表里看得见的会话。                                               |
+| `raised_by_thread_id`    | TEXT 非空 | 实际发起的会话。不是子代理时等于 `thread_id`。                                                                         |
+| `title`                  | TEXT 非空 | 要定什么。                                                                                                             |
+| `reason`                 | TEXT 非空 | 为什么只能本人定。                                                                                                     |
+| `category`               | TEXT 非空 | 类别，取值见下。                                                                                                       |
+| `recommendation`         | TEXT 非空 | 发起方的建议。                                                                                                         |
+| `options_json`           | TEXT 非空 | JSON 字符串数组，2 到 3 个选项，例如 `["等改完再补发","现在就补发"]`。                                                 |
+| `external_ref`           | TEXT 可空 | 外部单号，例如 `center:inbox:3868`。和中心审批卡按它去重；没有就是 NULL。                                              |
+| `deadline_at`            | TEXT 可空 | 截止时间。                                                                                                             |
+| `created_at`             | TEXT 非空 | 创建时间。                                                                                                             |
+| `resolved_at`            | TEXT 可空 | 解决时间。**NULL 就是未解决。**                                                                                        |
+| `resolution`             | TEXT 可空 | 解决方式，取值见下。未解决时是 NULL。                                                                                  |
+| `resolved_by_message_id` | TEXT 可空 | 让它解决的那条本人消息的编号。撤回、归档这类没有消息的解决方式是 NULL；服务端停机期间发生、启动时补记的解决也是 NULL。 |
 
 `category` 取值（前六个是红线，排在红档；`other` 排蓝档）：
 
@@ -53,15 +53,15 @@ SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'xingye_decision_req
 
 `resolution` 取值：
 
-| 值                | 什么时候写                                                          |
-| ----------------- | ------------------------------------------------------------------- |
-| `accepted`        | 本人点了卡片上的"按建议办"。只解决这一条。                          |
-| `replied`         | 本人在卡片上"回一句"。只解决这一条。                                |
-| `user_message`    | 本人在 `thread_id` 那个会话里发了任何消息。解决该会话全部未解决的。 |
-| `withdrawn`       | 发起方撤回。                                                        |
-| `thread_archived` | 会话被归档。                                                        |
-| `thread_settled`  | 会话被结束。                                                        |
-| `thread_deleted`  | 会话被删除。                                                        |
+| 值                | 什么时候写                                                                                |
+| ----------------- | ----------------------------------------------------------------------------------------- |
+| `accepted`        | 本人点了卡片上的"按建议办"。只解决这一条。                                                |
+| `replied`         | 本人在卡片上"回一句"。只解决这一条。                                                      |
+| `user_message`    | 本人在 `thread_id` 那个会话里发了任何消息。解决该会话里在这条消息之前举的全部未解决请求。 |
+| `withdrawn`       | 发起方撤回。                                                                              |
+| `thread_archived` | 会话被归档。                                                                              |
+| `thread_settled`  | 会话被结束。                                                                              |
+| `thread_deleted`  | 会话被删除。                                                                              |
 
 读未解决的举手：
 
@@ -79,7 +79,42 @@ ORDER BY d.created_at;
 
 解决只前进不回退：`resolved_at` 一旦写上就不会再清空。会话取消归档不会让旧举手复活，要再问就重新举手。
 
-卡片按钮是往会话里发一句本人的话，消息编号有固定前缀，服务端靠它知道解决的是哪一条：`decision-accept:<id>:<随机串>` 记成 `accepted`，`decision-reply:<id>:<随机串>` 记成 `replied`。其他本人消息一律按 `user_message` 解决该会话全部未解决的。
+卡片按钮是往会话里发一句本人的话，消息编号有固定前缀，服务端靠它知道解决的是哪一条：`decision-accept:<id>:<随机串>` 记成 `accepted`，`decision-reply:<id>:<随机串>` 记成 `replied`。其他本人消息一律按 `user_message` 解决该会话里 `created_at` 不晚于这条消息的全部未解决请求；本人在举手之前就排着队的消息不算回答。带这两种前缀的消息只解决它点名的那一条，点名的那条已经解决了也不会顺带解决别的。
+
+### 怎么举手、怎么撤回
+
+举手不卡住会话，发起方照常干别的。两个入口写的是同一张表。
+
+**MCP 工具**（星野自带的 `t3-code` 工具集，Claude 里要先用工具搜索按 `request_decision` 加载）：
+
+| 工具                        | 参数                                                                                                                                                    | 返回                       |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `request_decision`          | `title`、`reason`、`category`、`recommendation`、`options`（2 到 3 个）；可选 `externalRef`、`deadline`（ISO 时间）、`threadId`（默认调用方自己的会话） | `{ requestId, threadId }`  |
+| `withdraw_decision_request` | `requestId`；可选 `threadId`                                                                                                                            | `{ requestId, withdrawn }` |
+
+**命令行**（给没接 MCP 的脚本，或在会话的终端里用）：
+
+```sh
+t3 thread request-decision \
+  --title "12 单更正版报告要不要补发给客户" \
+  --why "对客户发送要本人点头" \
+  --category external_send \
+  --recommendation "等王婷改完代码、看过之后再补发" \
+  --option "等改完再补发" --option "现在就补发" \
+  --ref center:inbox:3868 \
+  --deadline 2026-12-12T12:00:00+08:00
+
+t3 thread withdraw-decision dr-0b6f...
+```
+
+命令行没有“自己的会话”，会话号取 `--thread`，没给就取环境变量 `T3CODE_THREAD_ID`（星野给智能体开的终端里自带），两个都没有就报错。加 `--json` 打印 JSON。
+
+几条限制：
+
+- 同一会话同时最多 10 条未解决的举手，再举会被拒绝，先撤回不要紧的。
+- 同一会话里标题、类别、外部单号都相同的未解决举手，再举一次返回已有的那条，不新建。重试不会刷出重复卡片。
+- 只读权限的外部 MCP 客户端不能举手。
+- 撤回只认发起的会话或卡片挂着的会话。
 
 ## 2. 本人这串事的最近完成时间 T：`xingye_user_chain_runs`
 
@@ -128,7 +163,7 @@ WHERE u.thread_id = :thread_id
 
 `lastVisitedAt >= T` 就不算。不要用"本人最后发言时间"比：本人在会话页里发问后，客户端几乎立刻上报一次访问，访问时间会晚于发言时间。
 
-另外，会话如果正在"等你处理"里（有待批命令、待答提问、待确认计划、未解决的举手），不重复算进"答完了"。
+另外两种情况不算“答完了”：会话卡在等本人（有待批命令、待答提问、子代理冒上来的请求、待确认计划）时算“等你处理”；本人这串事最近执行的那一轮跑挂了且还没看时算“出问题”。
 
 ### 一轮怎么判定属于本人这串事
 

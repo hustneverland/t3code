@@ -1,10 +1,13 @@
 import {
+  DecisionRequestCategory,
   NonNegativeInt,
   OrchestratorMcpFailure,
+  OrchestratorMcpRequestDecisionResult,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
+  OrchestratorMcpWithdrawDecisionRequestResult,
   ProjectId,
   RunId,
   ThreadId,
@@ -1184,6 +1187,120 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+const decisionThreadFlag = Flag.String("thread").pipe(
+  Flag.withDescription("Thread that asks. Default: $T3CODE_THREAD_ID, set in an agent's shell."),
+  Flag.optional,
+);
+
+// A command line has no thread of its own, so the thread is named: by the flag, or by the
+// variable T3 Code sets in the shells it starts for an agent.
+const resolveDecisionThread = Effect.fn("cli.thread.resolveDecisionThread")(function* (
+  flag: Option.Option<string>,
+) {
+  const inherited = (yield* HostProcess.Environment).T3CODE_THREAD_ID?.trim() ?? "";
+  const value = Option.getOrElse(flag, () => inherited);
+  if (value.trim() === "") {
+    return yield* new ThreadUsageError({
+      detail: "Name the thread with --thread. Only an agent's shell has T3CODE_THREAD_ID set.",
+    });
+  }
+  return yield* decodeThreadId(value);
+});
+
+const decodeDecisionCategory = Schema.decodeUnknownEffect(DecisionRequestCategory);
+
+const threadRequestDecisionCommand = Command.make("request-decision", {
+  ...projectLocationFlags,
+  thread: decisionThreadFlag,
+  title: Flag.String("title").pipe(Flag.withDescription("What to decide, in one line.")),
+  why: Flag.String("why").pipe(Flag.withDescription("Why only the user can decide it.")),
+  category: Flag.String("category").pipe(
+    Flag.withDescription(
+      `One of ${DecisionRequestCategory.literals.join(", ")}. Use other when it crosses none of the red lines.`,
+    ),
+  ),
+  recommendation: Flag.String("recommendation").pipe(Flag.withDescription("What you would do.")),
+  option: Flag.String("option").pipe(
+    Flag.withDescription("One concrete choice. Give it two or three times."),
+    Flag.atLeast(0),
+  ),
+  ref: Flag.String("ref").pipe(
+    Flag.withDescription("Id of the same decision elsewhere, such as center:inbox:3868."),
+    Flag.optional,
+  ),
+  deadline: Flag.String("deadline").pipe(
+    Flag.withDescription("ISO time it must be decided by."),
+    Flag.optional,
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Ask the user to decide something only they may. Shows a card in their Waiting on you list; the thread keeps working.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* resolveDecisionThread(flags.thread);
+      const category = yield* decodeDecisionCategory(flags.category.trim()).pipe(
+        Effect.mapError(
+          () =>
+            new ThreadUsageError({
+              detail: `--category '${flags.category}' is not one of ${DecisionRequestCategory.literals.join(", ")}.`,
+            }),
+        ),
+      );
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.requestDecision")(function* (tools) {
+          const request = yield* tools.call(
+            "request_decision",
+            {
+              threadId,
+              title: flags.title,
+              reason: flags.why,
+              category,
+              recommendation: flags.recommendation,
+              options: flags.option,
+              ...(Option.isSome(flags.ref) ? { externalRef: flags.ref.value } : {}),
+              ...(Option.isSome(flags.deadline) ? { deadline: flags.deadline.value } : {}),
+            },
+            OrchestratorMcpRequestDecisionResult,
+          );
+          yield* flags.json
+            ? printJson(request)
+            : Console.log(`Asked. Request ${request.requestId} waits on the user.`);
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const threadWithdrawDecisionCommand = Command.make("withdraw-decision", {
+  ...projectLocationFlags,
+  request: Argument.String("request").pipe(
+    Argument.withDescription("Request id that request-decision printed."),
+  ),
+  thread: decisionThreadFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Withdraw a decision request that no longer needs the user."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* resolveDecisionThread(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.withdrawDecision")(function* (tools) {
+          const withdrawn = yield* tools.call(
+            "withdraw_decision_request",
+            { threadId, requestId: flags.request.trim() },
+            OrchestratorMcpWithdrawDecisionRequestResult,
+          );
+          yield* flags.json ? printJson(withdrawn) : Console.log("Withdrawn.");
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1191,5 +1308,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadRequestDecisionCommand,
+    threadWithdrawDecisionCommand,
   ]),
 );

@@ -594,6 +594,52 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "decision-request": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Asked for ${{ count }} decision`,
+                other: part`Asked for ${{ count }} decisions`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to ask for ${{ count }} decision`,
+                other: part`Tried to ask for ${{ count }} decisions`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "decision-withdraw": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Withdrew ${{ count }} decision request`,
+                other: part`Withdrew ${{ count }} decision requests`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to withdraw ${{ count }} decision request`,
+                other: part`Tried to withdraw ${{ count }} decision requests`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "worktree-handoff": {
       const count = countEntities(entityIds("worktreePath"));
       label = done

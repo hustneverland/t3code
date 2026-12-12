@@ -53,3 +53,4 @@ t3 thread list
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
+- `t3 thread request-decision --title … --why … --category … --recommendation … --option … --option …` asks you to decide something for a thread without stopping it; the request shows under **Waiting on you** until you answer in that thread. `t3 thread withdraw-decision <request-id>` takes it back. Name the thread with `--thread`; inside an agent's shell it defaults to that agent's thread. Agents inside T3 Code use the `request_decision` and `withdraw_decision_request` tools instead. See [Unified inbox](../unified-inbox.md).

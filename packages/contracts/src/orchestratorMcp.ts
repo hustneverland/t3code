@@ -34,6 +34,12 @@ import {
   ThreadPullRequestLinkSource,
 } from "./threadPullRequest.ts";
 import { secretRequestPageUrl } from "./secretRequest.ts";
+import {
+  DECISION_REQUEST_MAX_OPTIONS,
+  DECISION_REQUEST_MIN_OPTIONS,
+  DecisionRequestCategory,
+  DecisionRequestId,
+} from "./unifiedInbox.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
 import {
@@ -1084,6 +1090,54 @@ export const OrchestratorMcpDeleteScheduledTaskResult = Schema.Struct({
 });
 export type OrchestratorMcpDeleteScheduledTaskResult =
   typeof OrchestratorMcpDeleteScheduledTaskResult.Type;
+
+export const OrchestratorMcpRequestDecisionInput = Schema.Struct({
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
+    description: "What to decide, in one line.",
+  }),
+  reason: TrimmedNonEmptyString.check(Schema.isMaxLength(1000)).annotate({
+    description: "Why only the user can decide it.",
+  }),
+  category: DecisionRequestCategory.annotate({
+    description: "`other` when it crosses none of the red lines.",
+  }),
+  recommendation: TrimmedNonEmptyString.check(Schema.isMaxLength(1000)).annotate({
+    description: "What you would do.",
+  }),
+  options: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200)))
+    .check(Schema.isMinLength(DECISION_REQUEST_MIN_OPTIONS))
+    .check(Schema.isMaxLength(DECISION_REQUEST_MAX_OPTIONS))
+    .annotate({ description: "2-3 concrete choices." }),
+  externalRef: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).annotate({
+    description: "Id of the same decision elsewhere, e.g. `center:inbox:3868`.",
+  }),
+  deadline: Schema.optional(IsoDateTime).annotate({
+    description: "ISO time it must be decided by.",
+  }),
+  threadId: Schema.optional(ThreadId).annotate({ description: "Default: this thread." }),
+});
+export type OrchestratorMcpRequestDecisionInput = typeof OrchestratorMcpRequestDecisionInput.Type;
+
+export const OrchestratorMcpRequestDecisionResult = Schema.Struct({
+  requestId: DecisionRequestId,
+  /** The thread the user sees it under and answers in. */
+  threadId: ThreadId,
+});
+export type OrchestratorMcpRequestDecisionResult = typeof OrchestratorMcpRequestDecisionResult.Type;
+
+export const OrchestratorMcpWithdrawDecisionRequestInput = Schema.Struct({
+  requestId: DecisionRequestId,
+  threadId: Schema.optional(ThreadId).annotate({ description: "Default: this thread." }),
+});
+export type OrchestratorMcpWithdrawDecisionRequestInput =
+  typeof OrchestratorMcpWithdrawDecisionRequestInput.Type;
+
+export const OrchestratorMcpWithdrawDecisionRequestResult = Schema.Struct({
+  requestId: DecisionRequestId,
+  withdrawn: Schema.Literal(true),
+});
+export type OrchestratorMcpWithdrawDecisionRequestResult =
+  typeof OrchestratorMcpWithdrawDecisionRequestResult.Type;
 
 export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFailure>()(
   "OrchestratorMcpFailure",
