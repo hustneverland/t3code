@@ -1,4 +1,5 @@
 import {
+  centerInboxId,
   centerInboxRef,
   isRedLineDecisionCategory,
   type CenterApprovalCard,
@@ -186,14 +187,14 @@ export type WaitingItem<T> =
 export function supportsUnifiedInbox(
   configs: ReadonlyMap<
     EnvironmentId,
-    { readonly environment: { readonly capabilities: { readonly unifiedInbox?: boolean } } }
+    { readonly environment?: { readonly capabilities?: { readonly unifiedInbox?: boolean } } }
   >,
   selected: EnvironmentId | null,
 ): boolean {
   if (selected !== null)
-    return configs.get(selected)?.environment.capabilities.unifiedInbox === true;
+    return configs.get(selected)?.environment?.capabilities?.unifiedInbox === true;
   return Array.from(configs.values()).some(
-    (config) => config.environment.capabilities.unifiedInbox === true,
+    (config) => config.environment?.capabilities?.unifiedInbox === true,
   );
 }
 
@@ -224,6 +225,7 @@ export interface WaitingInboxSource {
 export function buildWaitingItems<T extends WaitingThreadInput>(input: {
   readonly threads: ReadonlyArray<T>;
   readonly inboxes: ReadonlyArray<WaitingInboxSource>;
+  readonly isRequestListed?: (environmentId: EnvironmentId, request: DecisionRequest) => boolean;
 }): ReadonlyArray<WaitingItem<T>> {
   type Item = WaitingItem<T>;
   const cards: Array<Extract<Item, { kind: "approval-card" }>> = [];
@@ -255,6 +257,22 @@ export function buildWaitingItems<T extends WaitingThreadInput>(input: {
       }
     }
   }
+  // A ticket can be referenced by multiple hosts before the center has returned its card.
+  // Pick the highest-priority visible request, then the one waiting longest.
+  const unpaired = new Map<number, { environmentId: EnvironmentId; request: DecisionRequest }>();
+  const addRequest = (environmentId: EnvironmentId, request: DecisionRequest) => {
+    const red = isRedLineDecisionCategory(request.category);
+    (red ? redRequests : blue).push({
+      item: {
+        kind: "decision-request",
+        key: `decision-request:${environmentId}:${request.id}`,
+        tier: red ? "red" : "blue",
+        environmentId,
+        request,
+      },
+      since: toSortableTimestamp(request.createdAt) ?? 0,
+    });
+  };
   for (const inbox of input.inboxes) {
     for (const request of inbox.decisionRequests) {
       const linked = request.externalRef === null ? undefined : byRef.get(request.externalRef);
@@ -268,19 +286,25 @@ export function buildWaitingItems<T extends WaitingThreadInput>(input: {
         linked.threads.set(threadKey(source), source);
         continue;
       }
-      const red = isRedLineDecisionCategory(request.category);
-      (red ? redRequests : blue).push({
-        item: {
-          kind: "decision-request",
-          key: `decision-request:${inbox.environmentId}:${request.id}`,
-          tier: red ? "red" : "blue",
-          environmentId: inbox.environmentId,
-          request,
-        },
-        since: toSortableTimestamp(request.createdAt) ?? 0,
-      });
+      if (input.isRequestListed?.(inbox.environmentId, request) === false) continue;
+      const ticket = centerInboxId(request.externalRef);
+      if (ticket === null) {
+        addRequest(inbox.environmentId, request);
+        continue;
+      }
+      const previous = unpaired.get(ticket)?.request;
+      if (previous) {
+        const wasRed = isRedLineDecisionCategory(previous.category);
+        const red = isRedLineDecisionCategory(request.category);
+        if (
+          wasRed !== red ? wasRed : Date.parse(previous.createdAt) <= Date.parse(request.createdAt)
+        )
+          continue;
+      }
+      unpaired.set(ticket, { environmentId: inbox.environmentId, request });
     }
   }
+  for (const { environmentId, request } of unpaired.values()) addRequest(environmentId, request);
   for (const { card, environmentId, requests, threads } of byRef.values()) {
     const sources = [...threads.values()];
     cards.push({

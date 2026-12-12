@@ -29,7 +29,7 @@ const unifiedInboxSnapshotsAtom = Atom.make((get) => {
   const next: EnvironmentInboxSnapshot[] = [];
   for (const [environmentId, config] of get(environmentServerConfigsAtom)) {
     // Older servers lack the method, so they are never asked.
-    if (config.environment.capabilities.unifiedInbox !== true) continue;
+    if (config.environment?.capabilities?.unifiedInbox !== true) continue;
     const snapshot = selectEnvironmentQueryData(get(liveAtom(environmentId)));
     if (snapshot !== null) next.push({ environmentId, snapshot });
   }

@@ -175,9 +175,9 @@ export function buildSidebarInbox<T extends SidebarInboxThread>(input: {
   const waiting = buildWaitingItems({
     threads: input.threads.awaiting,
     inboxes,
+    isRequestListed: input.isRequestListed,
   }).filter((item) => {
     if (item.kind !== "decision-request") return true;
-    if (!input.isRequestListed(item.environmentId, item.request)) return false;
     return (
       !input.sentRequests.has(item.key) ||
       input.sentRequests.get(item.key) !== snapshotByEnvironment.get(item.environmentId)

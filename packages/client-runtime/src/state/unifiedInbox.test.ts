@@ -419,6 +419,34 @@ describe("buildWaitingItems", () => {
     ]);
   });
 
+  it("groups visible requests by valid ticket even before the center connects", () => {
+    const other = EnvironmentId.make("other");
+    const externalRef = "center:inbox:9";
+    const inboxes = [
+      {
+        environmentId,
+        approvalCards: [],
+        decisionRequests: [request("early", { externalRef, createdAt: at(2) })],
+      },
+      {
+        environmentId: other,
+        approvalCards: [],
+        decisionRequests: [
+          request("red", { externalRef, category: "money", createdAt: at(4) }),
+          request("later", { externalRef, category: "money", createdAt: at(5) }),
+        ],
+      },
+    ];
+    expect(keys(buildWaitingItems({ threads: [], inboxes }))).toEqual([
+      "decision-request:other:red",
+    ]);
+    expect(
+      keys(
+        buildWaitingItems({ threads: [], inboxes, isRequestListed: (id) => id === environmentId }),
+      ),
+    ).toEqual([`decision-request:${env}:early`]);
+  });
+
   it("joins a center ticket across machines and opens the requesting machine's thread", () => {
     const other = EnvironmentId.make("environment-2");
     const items = buildWaitingItems({

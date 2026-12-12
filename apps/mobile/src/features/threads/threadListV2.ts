@@ -1612,42 +1612,41 @@ function buildThreadListV2Inbox(input: {
     const name = (parseOwnerTitle(title)?.name ?? title).trim();
     return name.length > 0 ? name : null;
   };
-  const entries = buildWaitingItems({ threads: input.awaiting, inboxes: input.inboxes }).flatMap(
-    (item): ReadonlyArray<ThreadListV2WaitingEntry> => {
-      if (item.kind === "thread") {
-        return [{ kind: "thread", key: item.key, item: input.toItem(item.thread) }];
-      }
-      if (item.kind === "decision-request") {
-        const listed =
-          input.listedThreadKeys?.has(`${item.environmentId}:${item.request.threadId}`) ?? true;
-        return listed
-          ? [
-              {
-                kind: "decision-request",
-                key: item.key,
-                environmentId: item.environmentId,
-                tier: item.tier,
-                request: item.request,
-              },
-            ]
-          : [];
-      }
+  const entries = buildWaitingItems({
+    threads: input.awaiting,
+    inboxes: input.inboxes,
+    isRequestListed: (environmentId, request) =>
+      input.listedThreadKeys?.has(`${environmentId}:${request.threadId}`) ?? true,
+  }).flatMap((item): ReadonlyArray<ThreadListV2WaitingEntry> => {
+    if (item.kind === "thread") {
+      return [{ kind: "thread", key: item.key, item: input.toItem(item.thread) }];
+    }
+    if (item.kind === "decision-request") {
       return [
         {
-          kind: "approval-card",
+          kind: "decision-request",
           key: item.key,
           environmentId: item.environmentId,
-          card: item.card,
-          request: item.requests[0] ?? null,
-          sources: item.sources.map((source): ThreadListV2WaitingSource =>
-            source.kind === "thread"
-              ? { kind: "thread", title: sourceTitle(source.environmentId, source.threadId) }
-              : { kind: source.kind },
-          ),
+          tier: item.tier,
+          request: item.request,
         },
       ];
-    },
-  );
+    }
+    return [
+      {
+        kind: "approval-card",
+        key: item.key,
+        environmentId: item.environmentId,
+        card: item.card,
+        request: item.requests[0] ?? null,
+        sources: item.sources.map((source): ThreadListV2WaitingSource =>
+          source.kind === "thread"
+            ? { kind: "thread", title: sourceTitle(source.environmentId, source.threadId) }
+            : { kind: source.kind },
+        ),
+      },
+    ];
+  });
   return {
     waitingCount: entries.length,
     waiting: input.expanded

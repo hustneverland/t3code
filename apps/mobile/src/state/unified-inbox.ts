@@ -37,7 +37,7 @@ const answeredDecisionRequestsAtom = Atom.make<ReadonlyMap<string, UnifiedInboxS
 const unifiedInboxEnvironmentIdsKeyAtom = Atom.make((get) => {
   const environmentIds: Array<EnvironmentId> = [];
   for (const [environmentId, config] of get(environmentServerConfigsAtom)) {
-    if (config.environment.capabilities.unifiedInbox === true) environmentIds.push(environmentId);
+    if (config.environment?.capabilities?.unifiedInbox === true) environmentIds.push(environmentId);
   }
   return JSON.stringify(environmentIds.sort());
 }).pipe(Atom.withLabel("mobile-unified-inbox:environment-ids"));
