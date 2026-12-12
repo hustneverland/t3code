@@ -108,6 +108,22 @@ jobs:
             }
           '
 
+      - name: Verify personal notification delivery on Android 13 and 16
+        working-directory: apps/mobile/android
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/notification-tests.log"
+          if ! ./gradlew --no-daemon --console=plain :t3-agent-notifications:testReleaseUnitTest \
+            --tests 'expo.modules.t3agentnotifications.Personal*Test' \
+            "-PreactNativeArchitectures=${ABI}" \
+            "-Dorg.gradle.java.installations.paths=${JAVA_HOME_21_X64}" 2>&1 | tee "$log"; then
+            # Surface the first actionable diagnostics on the check, before any signing secrets are loaded.
+            grep -E '^(e: |.* FAILED$|Execution failed|Could not |Task .* not found|> | +[^ ]*(Error|Exception)|[0-9]+ tests completed)' "$log" \
+              | grep -Ev '^> (Task |Configure project |Run with |Get more help)' | sed -n '1,18p' | cut -c1-400 \
+              | while IFS= read -r line; do echo "::error title=Android notification tests::${line//%/%25}"; done
+            exit 1
+          fi
+
       - name: Build release APK
         working-directory: apps/mobile/android
         run: |
@@ -185,13 +201,6 @@ jobs:
       - name: Clean up keystore
         if: always()
         run: rm -f "${RUNNER_TEMP}/t3-code-personal.p12" "${RUNNER_TEMP}/aligned.apk"
-
-      - name: Verify personal notification delivery on Android 13 and 16
-        working-directory: apps/mobile/android
-        run: |
-          ./gradlew --no-daemon --console=plain :t3-agent-notifications:testReleaseUnitTest \
-            --tests 'expo.modules.t3agentnotifications.Personal*Test' \
-            "-Dorg.gradle.java.installations.paths=${JAVA_HOME_21_X64}"
 
       - name: Upload signed APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
