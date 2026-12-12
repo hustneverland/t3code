@@ -1015,6 +1015,7 @@ export function GeneralSettingsPanel() {
           control={
             <Switch
               checked={settings.sidebarUnifiedInboxEnabled}
+              disabled={!settings.sidebarWorkingShelfEnabled || settings.boringSidebarEnabled}
               onCheckedChange={(checked) =>
                 updateSettings({ sidebarUnifiedInboxEnabled: Boolean(checked) })
               }

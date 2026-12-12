@@ -3180,7 +3180,7 @@ describe("Unified inbox", () => {
     ]);
     expect(list(layout).filter((item) => item.type === "v2-inbox-fold")).toMatchObject([
       { kind: "answered", count: 2, summary: null, expanded: false },
-      { kind: "problems", count: 2, summary: "Failed", expanded: false },
+      { kind: "problems", count: 2, summary: "failed · Failed", expanded: false },
     ]);
   });
 
@@ -3357,6 +3357,24 @@ describe("Unified inbox", () => {
       `decision-request:${environmentId}:in-project`,
       "in-project",
     ]);
+  });
+
+  it("keeps a failed initial sync visible even with an empty collapsed shelf", () => {
+    const layout = build({
+      threads: [],
+      inboxes: [
+        inbox({
+          decisionRequests: [],
+          approvalCards: [],
+          approvalSync: { configured: true, failing: true, syncedAt: null },
+        }),
+      ],
+    });
+    const items = list(layout, { waitingShelfExpanded: false });
+    expect(items).toContainEqual(
+      expect.objectContaining({ type: "v2-center-sync", label: "Center unavailable" }),
+    );
+    expect(items.some((item) => item.type === "v2-waiting-empty")).toBe(false);
   });
 
   it("resolves card text on the list's clock and reports a center that stopped answering", () => {

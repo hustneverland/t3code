@@ -2,6 +2,7 @@ import {
   centerInboxRef,
   isRedLineDecisionCategory,
   type CenterApprovalCard,
+  type CenterApprovalSync,
   type DecisionRequest,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -25,7 +26,12 @@ import { toSortableTimestamp } from "./threadSort.ts";
 export type InboxThreadState = "awaiting" | "problem" | "answered";
 
 export type InboxThreadInput = ThreadAttentionInput &
-  Partial<Pick<EnvironmentThreadShell, "userChainCompletedAt" | "latestRunInUserChain">>;
+  Partial<
+    Pick<
+      EnvironmentThreadShell,
+      "userChainCompletedAt" | "latestRunInUserChain" | "latestUserAuthoredMessageAt"
+    >
+  >;
 
 export interface InboxThreadOptions<T> {
   /** The caller's working read, such as an inbox tracker that holds a short exit grace. */
@@ -45,9 +51,30 @@ export function isThreadAwaitingUser(thread: ThreadAttentionInput): boolean {
   );
 }
 
-/** Only date a failure by its run. A runtime update can also be a rename or a visit. */
+/** A later automatic turn must not move an earlier user failure to the top. */
+export function inboxFailureAt(thread: InboxThreadInput): string | null {
+  const failedAt = thread.source?.userChainFailedAt;
+  if (failedAt != null) return DateTime.formatIso(failedAt);
+  if (thread.latestRun == null && thread.runtime?.status === "failed") {
+    return thread.runtime.updatedAt ?? null;
+  }
+  return thread.latestRun?.completedAt ?? null;
+}
+
 export function hasUnseenUserRunFailure(thread: InboxThreadInput): boolean {
   const failedAt = thread.source?.userChainFailedAt;
+  // The first launch can fail before a run exists. Require evidence of a human message.
+  if (thread.latestRun == null && thread.runtime?.status === "failed" && failedAt == null) {
+    const authored = toSortableTimestamp(thread.latestUserAuthoredMessageAt ?? undefined);
+    const failure = toSortableTimestamp(thread.runtime.updatedAt);
+    const visit = toSortableTimestamp(thread.lastVisitedAt ?? undefined);
+    return (
+      authored !== null &&
+      failure !== null &&
+      authored <= failure &&
+      (visit === null || visit < failure)
+    );
+  }
   if (failedAt === undefined) {
     return thread.latestRunInUserChain !== false && hasUnseenRunFailure(thread);
   }
@@ -88,7 +115,9 @@ export function resolveInboxThreadState<T extends InboxThreadInput>(
   if (isThreadAwaitingUser(thread)) return "awaiting";
   if ((options?.isWorking ?? isThreadWorking)(thread)) return null;
   if (hasUnseenUserRunFailure(thread)) return "problem";
-  if (hasUnseenAnswer(thread, options)) return "answered";
+  // In a mixed view old hosts can report unread work, but cannot attribute it to the user.
+  if (thread.userChainCompletedAt !== undefined && hasUnseenAnswer(thread, options))
+    return "answered";
   return null;
 }
 
@@ -153,6 +182,33 @@ export type WaitingItem<T> =
       readonly environmentId: EnvironmentId;
       readonly thread: T;
     };
+
+export function supportsUnifiedInbox(
+  configs: ReadonlyMap<
+    EnvironmentId,
+    { readonly environment: { readonly capabilities: { readonly unifiedInbox?: boolean } } }
+  >,
+  selected: EnvironmentId | null,
+): boolean {
+  if (selected !== null)
+    return configs.get(selected)?.environment.capabilities.unifiedInbox === true;
+  return Array.from(configs.values()).some(
+    (config) => config.environment.capabilities.unifiedInbox === true,
+  );
+}
+
+/** Missing configuration is normal. A failed first fetch must not look like an empty inbox. */
+export function centerSyncStatus(syncs: readonly CenterApprovalSync[]) {
+  let centerSyncedAt: string | null = null;
+  for (const { configured, failing, syncedAt } of syncs) {
+    if (!configured || !failing) continue;
+    if (syncedAt === null) return { centerUnavailable: true, centerSyncedAt: null };
+    if (centerSyncedAt === null || Date.parse(syncedAt) < Date.parse(centerSyncedAt)) {
+      centerSyncedAt = syncedAt;
+    }
+  }
+  return { centerUnavailable: false, centerSyncedAt };
+}
 
 export interface WaitingInboxSource {
   readonly environmentId: EnvironmentId;

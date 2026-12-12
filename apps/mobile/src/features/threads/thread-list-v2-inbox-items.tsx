@@ -1,5 +1,6 @@
+import { parseOwnerTitle } from "@t3tools/client-runtime/state/owner-threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { centerInboxId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, centerInboxId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -11,6 +12,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { useEnvironmentScope } from "../../state/session";
 import { sendDecisionCardMessage } from "../../state/unified-inbox";
 import type { OpenThread } from "../home/HostPressurePill";
 import { showListNotice } from "../home/list-notice";
@@ -123,6 +125,7 @@ function DecisionRequestCard(props: {
   const { item } = props;
   const { request } = item;
   const centerId = centerInboxId(request.externalRef);
+  const canSend = useEnvironmentScope(item.environmentId, AuthOrchestrationOperateScope);
   const { replying, draft, expanded } = useDecisionCardState(item.key);
   const send = async (action: "accept" | "reply", text: string) => {
     const queued = await sendDecisionCardMessage({
@@ -131,7 +134,7 @@ function DecisionRequestCard(props: {
       action,
       text,
     });
-    if (!queued) Dialog.alert(gt`Could not send your answer. Try again.`);
+    if (queued === false) Dialog.alert(gt`Could not send your answer. Try again.`);
     return queued;
   };
   const submitReply = () => {
@@ -185,6 +188,7 @@ function DecisionRequestCard(props: {
           <>
             <CardButton
               tone="primary"
+              disabled={!canSend}
               label={gt`Go with the recommendation`}
               onPress={() => {
                 void send(
@@ -194,6 +198,7 @@ function DecisionRequestCard(props: {
               }}
             />
             <CardButton
+              disabled={!canSend}
               label={gt({
                 context: "decision card button, opens a one-line reply to the request",
               })`Reply`}
@@ -238,7 +243,7 @@ function DecisionRequestCard(props: {
           <CardButton
             tone="primary"
             label={gt({ context: "verb, sends the message" })`Send`}
-            disabled={draft.trim().length === 0}
+            disabled={!canSend || draft.trim().length === 0}
             onPress={submitReply}
           />
         </View>
@@ -413,10 +418,11 @@ function InboxReferenceRow(props: {
 }) {
   const { item } = props;
   const sidebar = props.pane === "sidebar";
+  const title = parseOwnerTitle(item.thread.title)?.name || item.thread.title;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${item.thread.title}, ${item.detail}`}
+      accessibilityLabel={`${title}, ${item.detail}`}
       onPress={() => props.onSelectThread(item.thread)}
       className={cn("min-h-11 flex-row items-center gap-2", sidebar ? "px-3" : "px-5")}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -425,7 +431,7 @@ function InboxReferenceRow(props: {
         className={cn("min-w-0 flex-1 text-sm", sidebar ? "text-drawer-foreground" : undefined)}
         numberOfLines={1}
       >
-        {item.thread.title}
+        {title}
       </Text>
       <Text
         className={cn(

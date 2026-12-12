@@ -718,8 +718,8 @@
       "count",
       "plural",
       {
-        "one": ["Asked for ", ["count"], " decision"],
-        "other": ["Asked for ", ["count"], " decisions"]
+        "one": ["已发起 ", ["count"], " 项拍板请求"],
+        "other": ["已发起 ", ["count"], " 项拍板请求"]
       }
     ]
   ],
@@ -728,8 +728,8 @@
       "count",
       "plural",
       {
-        "one": ["Tried to ask for ", ["count"], " decision"],
-        "other": ["Tried to ask for ", ["count"], " decisions"]
+        "one": ["尝试发起 ", ["count"], " 项拍板请求"],
+        "other": ["尝试发起 ", ["count"], " 项拍板请求"]
       }
     ]
   ],
@@ -738,8 +738,8 @@
       "count",
       "plural",
       {
-        "one": ["Withdrew ", ["count"], " decision request"],
-        "other": ["Withdrew ", ["count"], " decision requests"]
+        "one": ["已撤回 ", ["count"], " 项拍板请求"],
+        "other": ["已撤回 ", ["count"], " 项拍板请求"]
       }
     ]
   ],
@@ -748,8 +748,8 @@
       "count",
       "plural",
       {
-        "one": ["Tried to withdraw ", ["count"], " decision request"],
-        "other": ["Tried to withdraw ", ["count"], " decision requests"]
+        "one": ["尝试撤回 ", ["count"], " 项拍板请求"],
+        "other": ["尝试撤回 ", ["count"], " 项拍板请求"]
       }
     ]
   ],
@@ -19623,14 +19623,15 @@
   "4845d80ee1fe19a3": "直到恢复正常",
   "8ecce321b138f497": "1 小时",
   "ade891d044b9530c": "直到明天",
-  "3f3d43d4d8f7c4c6": "没有等你的事",
   "225f275f1a932661": "等你处理",
+  "3f3d43d4d8f7c4c6": "没有等你的事",
   "7752c4f90b8a054f": "红线",
   "bbe0a0667bbb52d6": "等你拿主意",
   "042580cac91dee2f": ["建议：", ["text"]],
   "3281634864efba50": ["为什么只能你定：", ["text"]],
   "9ec5b2e56a4c8568": "回一句给这条请求",
   "f0ae54055fbc1ddb": "发送",
+  "730ffba23735b243": "去钉钉拍板",
   "6c955d02943c448e": "按建议办",
   "b6612968aef91c26": "回一句",
   "1dba440e3031efa3": "进会话",
@@ -19638,7 +19639,7 @@
   "73278840015f25f9": "钉钉卡",
   "fa706e3f1cdb77d7": "中心单",
   "06ab379852ee7a00": "负责人会话",
-  "730ffba23735b243": "去钉钉拍板",
+  "63b29d0461e1cb0a": "中心未连上",
   "c6115c83a59919e1": ["中心同步于 ", ["time"]],
   "ce46833cd9c3466e": ["约 ", ["time"], " 回执，过点没动静"],
   "b4704967ab20a0a8": "出问题",

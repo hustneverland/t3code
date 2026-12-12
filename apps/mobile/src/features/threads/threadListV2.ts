@@ -51,6 +51,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import {
   buildWaitingItems,
+  centerSyncStatus,
+  inboxFailureAt,
   resolveInboxThreadState,
   resolveOwnerInboxThreadState,
   type WaitingInboxSource,
@@ -642,6 +644,7 @@ export interface ThreadListV2Inbox {
   readonly problems: ReadonlyArray<ThreadListV2InboxReference>;
   /** When the duty center last answered, while its latest read is failing. */
   readonly centerSyncedAt: string | null;
+  readonly centerUnavailable: boolean;
 }
 
 export interface ThreadListV2Layout {
@@ -1339,13 +1342,19 @@ export function buildThreadListV2ListItems(input: {
         });
       }
     }
-    if (inbox.centerSyncedAt !== null && input.waitingShelfExpanded !== false) {
+    if (
+      (inbox.centerUnavailable || inbox.centerSyncedAt !== null) &&
+      (input.waitingShelfExpanded !== false || inbox.waitingCount === 0)
+    ) {
       inboxItems.push({
         type: "v2-center-sync",
         key: "v2-center-sync",
-        label: resolve(
-          msg`Center synced at ${{ time: formatMessageTimestamp(inbox.centerSyncedAt, labelNowMs) }}`,
-        ),
+        label:
+          inbox.centerSyncedAt === null
+            ? resolve(msg`Center unavailable`)
+            : resolve(
+                msg`Center synced at ${{ time: formatMessageTimestamp(inbox.centerSyncedAt, labelNowMs) }}`,
+              ),
       });
     }
     for (const kind of ["answered", "problems"] as const) {
@@ -1361,7 +1370,10 @@ export function buildThreadListV2ListItems(input: {
         key: `v2-inbox-fold:${kind}`,
         kind,
         count: references.length,
-        summary: kind === "problems" ? (details[0] ?? null) : null,
+        summary:
+          kind === "problems"
+            ? `${parseOwnerTitle(references[0]!.thread.title)?.name || references[0]!.thread.title} · ${details[0]}`
+            : null,
         expanded,
         disabled: shelfDisabled,
       });
@@ -1517,7 +1529,7 @@ export function buildThreadListV2ListItems(input: {
     result.splice(
       pendingItems.length,
       0,
-      ...(inbox.waitingCount === 0
+      ...(inbox.waitingCount === 0 && !inbox.centerUnavailable && inbox.centerSyncedAt === null
         ? [{ type: "v2-waiting-empty", key: "v2-waiting-empty" } as const]
         : []),
       ...inboxItems,
@@ -1561,7 +1573,7 @@ function inboxReferenceTimestamp(reference: ThreadListV2InboxReference): number 
   return parseTimestampMs(
     reference.missedCheckInAt ??
       thread.userChainCompletedAt ??
-      thread.latestRun?.completedAt ??
+      inboxFailureAt(thread) ??
       thread.updatedAt,
   );
 }
@@ -1636,9 +1648,6 @@ function buildThreadListV2Inbox(input: {
       ];
     },
   );
-  const staleSyncs = input.inboxes.flatMap(({ approvalSync }) =>
-    approvalSync.failing && approvalSync.syncedAt !== null ? [approvalSync.syncedAt] : [],
-  );
   return {
     waitingCount: entries.length,
     waiting: input.expanded
@@ -1653,13 +1662,7 @@ function buildThreadListV2Inbox(input: {
       input.answered.map((thread) => ({ thread, missedCheckInAt: null })),
     ),
     problems: sortInboxReferences(input.problems),
-    // The cards are as old as the least recent center that stopped answering.
-    centerSyncedAt:
-      staleSyncs.length === 0
-        ? null
-        : staleSyncs.reduce((oldest, syncedAt) =>
-            parseTimestampMs(syncedAt) < parseTimestampMs(oldest) ? syncedAt : oldest,
-          ),
+    ...centerSyncStatus(input.inboxes.map(({ approvalSync }) => approvalSync)),
   };
 }
 

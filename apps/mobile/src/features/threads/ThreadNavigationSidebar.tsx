@@ -295,7 +295,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleWaitingShelf,
     toggleAnsweredShelf,
     toggleProblemsShelf,
-  } = useThreadListV2ShelfPreferences();
+  } = useThreadListV2ShelfPreferences(options.selectedEnvironmentId);
   // The inbox needs the Working shelf, as Needs attention does, so nothing is asked without it.
   const inboxes = useUnifiedInboxes(unifiedInboxEnabled && workingShelfEnabled);
   const now = useThreadListNow(threads);

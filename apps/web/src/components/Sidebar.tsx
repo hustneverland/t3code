@@ -308,6 +308,7 @@ import {
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
 import { SidebarInboxEntryRow, SidebarWaitingHeader } from "./sidebar/SidebarInbox";
+import { supportsUnifiedInbox } from "@t3tools/client-runtime/state/unified-inbox";
 import { splitSidebarInboxThreads } from "./sidebar/unifiedInbox.logic";
 import { useSidebarInbox } from "./sidebar/useSidebarInbox";
 
@@ -502,7 +503,9 @@ function useSidebarThreads(input: {
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
   // The unified inbox takes the Needs attention shelf's place, so it shares its precondition.
   const unifiedInbox =
-    useClientSettings((s) => s.sidebarUnifiedInboxEnabled) && workingShelfEnabled;
+    useClientSettings((s) => s.sidebarUnifiedInboxEnabled) &&
+    workingShelfEnabled &&
+    supportsUnifiedInbox(serverConfigs, sidebarEnvironmentId);
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -3867,6 +3870,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
+                      const ownerRow =
+                        section === "owner" ||
+                        (inbox !== null && section === "attention" && isOwnerThread(thread));
                       const isCard =
                         section === "attention" ||
                         section === "owner" ||
@@ -3911,8 +3917,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           isPinned={thread.pinnedAt != null}
                           answered={inbox?.answeredThreadKeys.has(threadKey) === true}
                           quietUnread={inbox !== null}
-                          owner={section === "owner"}
-                          {...(section === "owner"
+                          owner={ownerRow}
+                          {...(ownerRow
                             ? ownerReceiptProps(
                                 resolveOwnerReceipt(thread, {
                                   now: snoozeNow,
@@ -4134,6 +4140,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               <SidebarWaitingHeader
                                 key="attention-shelf-header"
                                 count={inbox.waiting.length}
+                                syncWarning={
+                                  inbox.centerUnavailable || inbox.centerSyncedAt !== null
+                                }
                                 expanded={attentionShelfExpanded}
                                 onToggle={toggleAttentionShelf}
                               />,

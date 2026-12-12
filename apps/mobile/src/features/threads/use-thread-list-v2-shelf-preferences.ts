@@ -1,10 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
+import { supportsUnifiedInbox } from "@t3tools/client-runtime/state/unified-inbox";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 
+import { environmentServerConfigsAtom } from "../../state/server";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-export function useThreadListV2ShelfPreferences() {
+export function useThreadListV2ShelfPreferences(environmentId: EnvironmentId | null = null) {
+  const configs = useAtomValue(environmentServerConfigsAtom);
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const loaded = AsyncResult.isSuccess(preferencesResult);
@@ -24,7 +28,9 @@ export function useThreadListV2ShelfPreferences() {
   const recentShelfExpanded =
     loaded && preferencesResult.value.threadListRecentShelfExpanded !== false;
   const unifiedInboxEnabled =
-    loaded && preferencesResult.value.threadListUnifiedInboxEnabled !== false;
+    loaded &&
+    preferencesResult.value.threadListUnifiedInboxEnabled !== false &&
+    supportsUnifiedInbox(configs, environmentId);
   const waitingShelfExpanded =
     loaded && preferencesResult.value.threadListWaitingShelfExpanded !== false;
   const answeredShelfExpanded =

@@ -140,6 +140,7 @@ describe("hasUnseenAnswer", () => {
     delete (untracked as { userChainCompletedAt?: unknown }).userChainCompletedAt;
     delete (untracked as { latestRunInUserChain?: unknown }).latestRunInUserChain;
     expect(hasUnseenAnswer(untracked)).toBe(true);
+    expect(resolveInboxThreadState(untracked)).toBeNull();
     expect(hasUnseenAnswer({ ...untracked, lastVisitedAt: at(20) })).toBe(false);
   });
 });
@@ -220,6 +221,19 @@ describe("resolveInboxThreadState", () => {
     expect(resolveInboxThreadState({ ...failed, lastVisitedAt: at(15) })).toBeNull();
     expect(resolveInboxThreadState({ ...failed, lastVisitedAt: at(20) })).toBeNull();
     expect(resolveInboxThreadState({ ...failed, lastVisitedAt: null })).toBe("problem");
+  });
+
+  it("shows an unseen first launch failure only for a human message", () => {
+    const first = thread("t", {
+      latestRun: null,
+      latestUserAuthoredMessageAt: at(10),
+      runtime: { ...running, status: "failed", updatedAt: at(15) },
+      lastVisitedAt: at(12),
+      source: { userChainFailedAt: null },
+    });
+    expect(resolveInboxThreadState(first)).toBe("problem");
+    expect(resolveInboxThreadState({ ...first, lastVisitedAt: at(15) })).toBeNull();
+    expect(resolveInboxThreadState({ ...first, latestUserAuthoredMessageAt: null })).toBeNull();
   });
 
   it("does not revive an old failure from a stale failed runtime after a cancellation", () => {

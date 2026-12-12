@@ -433,7 +433,7 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleWaitingShelf,
     toggleAnsweredShelf,
     toggleProblemsShelf,
-  } = useThreadListV2ShelfPreferences();
+  } = useThreadListV2ShelfPreferences(props.selectedEnvironmentId);
   // The inbox needs the Working shelf, as Needs attention does, so nothing is asked without it.
   const inboxes = useUnifiedInboxes(unifiedInboxEnabled && workingShelfEnabled);
   const now = useThreadListNow(props.threads);

@@ -9,6 +9,8 @@ import { answersWithoutOpenDecisions } from "@t3tools/client-runtime/state/threa
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   buildWaitingItems,
+  centerSyncStatus,
+  inboxFailureAt,
   hasUnseenUserRunFailure,
   resolveInboxThreadState,
   resolveOwnerInboxThreadState,
@@ -130,7 +132,7 @@ export function splitSidebarInboxThreads<T extends SidebarInboxThread>(input: {
     answered: newestFirst(answered, resolveInboxAnsweredAt),
     problems: newestFirst(
       problems,
-      (problem) => problem.overdueAt ?? problem.thread.latestRun?.completedAt ?? null,
+      (problem) => problem.overdueAt ?? inboxFailureAt(problem.thread),
     ),
   };
 }
@@ -148,6 +150,7 @@ export interface SidebarInbox<T> {
   readonly problems: ReadonlyArray<SidebarInboxProblem<T>>;
   /** When a center that now fails last answered: its cards are that old. */
   readonly centerSyncedAt: string | null;
+  readonly centerUnavailable: boolean;
 }
 
 /**
@@ -180,24 +183,12 @@ export function buildSidebarInbox<T extends SidebarInboxThread>(input: {
       input.sentRequests.get(item.key) !== snapshotByEnvironment.get(item.environmentId)
     );
   });
-  // Several centers can fail at once; the line shows the oldest read, the most cautious one.
-  let centerSyncedAt: string | null = null;
-  for (const { snapshot } of input.snapshots) {
-    const { configured, failing, syncedAt } = snapshot.approvalSync;
-    if (!configured || !failing || syncedAt === null) continue;
-    if (
-      centerSyncedAt === null ||
-      (toSortableTimestamp(syncedAt) ?? 0) < (toSortableTimestamp(centerSyncedAt) ?? 0)
-    ) {
-      centerSyncedAt = syncedAt;
-    }
-  }
   return {
     waiting,
     waitingThreads: waiting.flatMap((item) => (item.kind === "thread" ? [item.thread] : [])),
     answered: answersWithoutOpenDecisions(input.threads.answered, inboxes),
     problems: input.threads.problems,
-    centerSyncedAt,
+    ...centerSyncStatus(input.snapshots.map(({ snapshot }) => snapshot.approvalSync)),
   };
 }
 
@@ -210,7 +201,7 @@ export type SidebarInboxEntry<T> =
       readonly kind: "decision-request";
       readonly item: Extract<WaitingItem<T>, { readonly kind: "decision-request" }>;
     }
-  | { readonly kind: "center-sync"; readonly syncedAt: string }
+  | { readonly kind: "center-sync"; readonly syncedAt: string | null }
   | { readonly kind: "answered-fold"; readonly count: number }
   | { readonly kind: "answered"; readonly thread: T }
   | {
@@ -262,7 +253,10 @@ export function buildSidebarInboxItems<T extends SidebarInboxThread>(input: {
       );
     }
   }
-  if (inbox.centerSyncedAt !== null && (input.waitingExpanded || inbox.waiting.length === 0)) {
+  if (
+    (inbox.centerUnavailable || inbox.centerSyncedAt !== null) &&
+    (input.waitingExpanded || inbox.waiting.length === 0)
+  ) {
     add("center-sync", { kind: "center-sync", syncedAt: inbox.centerSyncedAt });
   }
   if (inbox.answered.length > 0) {

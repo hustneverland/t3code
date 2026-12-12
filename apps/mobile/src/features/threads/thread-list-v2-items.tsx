@@ -1223,7 +1223,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     status === "ready" &&
     (isAnswered || props.unread === true || threadHasUnseenCompletion(thread));
   const showsWoke = status === "ready" && props.wokeAt !== null;
-  const showUnreadRedDot =
+  const showUnreadDot =
     isUnread ||
     status === "approval" ||
     status === "input" ||
@@ -1805,7 +1805,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       isRegeneratingTitle && "opacity-55",
     ),
     project: props.project,
-    unreadRedDot: showUnreadRedDot,
+    unreadDot: showUnreadDot
+      ? props.unread && isUnread && !showsWoke
+        ? "blue"
+        : "red"
+      : undefined,
     branch: thread.branch,
     issues: thread.issues,
     pr,
@@ -2153,7 +2157,7 @@ export interface ThreadRowItemContent {
         readonly title: string;
       })
     | null;
-  readonly unreadRedDot?: boolean;
+  readonly unreadDot?: "blue" | "red" | undefined;
   readonly branch: string | null;
   readonly issues: ReadonlyArray<{ readonly displayKey: string }> | undefined;
   readonly pr: ThreadPrPresentation | null;
@@ -2209,11 +2213,11 @@ export function threadRowItemNode(
             projectTitle={project.title}
             workspaceRoot={project.workspaceRoot}
           />
-          {content.unreadRedDot ? (
+          {content.unreadDot ? (
             <View
-              testID="thread-unread-red-dot"
+              testID={`thread-unread-${content.unreadDot}-dot`}
               pointerEvents="none"
-              className="bg-red-500"
+              className={content.unreadDot === "blue" ? "bg-blue-500" : "bg-red-500"}
               style={{
                 position: "absolute",
                 top: Math.max(-2, (metrics.titleLineHeight - metrics.projectIconSize) / 2 - 3),
@@ -2225,12 +2229,12 @@ export function threadRowItemNode(
             />
           ) : null}
         </View>
-      ) : content.unreadRedDot ? (
+      ) : content.unreadDot ? (
         <View className="justify-center" style={{ height: metrics.titleLineHeight }}>
           <View
-            testID="thread-unread-red-dot"
+            testID={`thread-unread-${content.unreadDot}-dot`}
             pointerEvents="none"
-            className="bg-red-500"
+            className={content.unreadDot === "blue" ? "bg-blue-500" : "bg-red-500"}
             style={{
               width: 9,
               height: 9,
@@ -2490,12 +2494,12 @@ export function ThreadRowLines(props: {
                 paddingLeft: isTitleLine ? 0 : titleTextInset,
               }}
             >
-              {isTitleLine && !hasProjectIconToken && content.unreadRedDot ? (
+              {isTitleLine && !hasProjectIconToken && content.unreadDot ? (
                 <View className="justify-center" style={{ height: metrics.titleLineHeight }}>
                   <View
-                    testID="thread-unread-red-dot"
+                    testID={`thread-unread-${content.unreadDot}-dot`}
                     pointerEvents="none"
-                    className="bg-red-500"
+                    className={content.unreadDot === "blue" ? "bg-blue-500" : "bg-red-500"}
                     style={{
                       width: 9,
                       height: 9,

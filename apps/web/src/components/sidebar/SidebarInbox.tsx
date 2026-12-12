@@ -68,6 +68,7 @@ function InboxTag(props: { tone: keyof typeof TAG_TONES; children: ReactNode }) 
 
 /** The header of "Waiting on you", or the one muted line that stands for the empty section. */
 export function SidebarWaitingHeader(props: {
+  syncWarning: boolean;
   count: number;
   expanded: boolean;
   onToggle: () => void;
@@ -84,7 +85,9 @@ export function SidebarWaitingHeader(props: {
           data-testid="sidebar-waiting-empty"
           className="flex h-8 items-center px-2 text-xs text-sidebar-muted-foreground"
         >
-          {gt`Nothing is waiting on you`}
+          {props.syncWarning
+            ? gt({ context: "sidebar section: what stops until the user acts" })`Waiting on you`
+            : gt`Nothing is waiting on you`}
         </p>
       ) : (
         <CollapsibleSectionHeader
@@ -369,7 +372,9 @@ function CenterSyncLine(props: { marker: SidebarListMarker; entry: EntryOf<"cent
   return (
     <SortableSidebarMarker marker={props.marker} data-testid="sidebar-inbox-center-sync">
       <p className="px-(--sidebar-row-content-inset) py-1 text-2xs text-sidebar-muted-foreground">
-        {gt`Center synced at ${{ time: formatShortTimestamp(props.entry.syncedAt, timestampFormat) }}`}
+        {props.entry.syncedAt === null
+          ? gt`Center unavailable`
+          : gt`Center synced at ${{ time: formatShortTimestamp(props.entry.syncedAt, timestampFormat) }}`}
       </p>
     </SortableSidebarMarker>
   );

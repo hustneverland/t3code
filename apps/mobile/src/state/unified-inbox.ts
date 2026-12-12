@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  AuthOrchestrationOperateScope,
   CommandId,
   centerInboxId,
   decisionCardMessageId,
@@ -14,6 +15,7 @@ import type { ThreadListV2InboxSource } from "../features/threads/threadListV2";
 import { uuidv4 } from "../lib/uuid";
 import { appAtomRegistry } from "./atom-registry";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
+import { readEnvironmentScope } from "./session";
 import { enqueueThreadOutboxMessage, threadOutboxManager } from "./thread-outbox";
 import {
   decisionRequestKey,
@@ -82,6 +84,7 @@ export function useUnifiedInboxes(enabled: boolean): ReadonlyArray<ThreadListV2I
 
 // A reply the server refused leaves the outbox without a new snapshot; past this the card returns.
 const ANSWERED_HOLD_MS = 15_000;
+const sending = new Set<string>();
 
 function setAnswered(key: string, snapshot: UnifiedInboxSnapshot | null) {
   const answered = new Map(appAtomRegistry.get(answeredDecisionRequestsAtom));
@@ -93,29 +96,42 @@ function setAnswered(key: string, snapshot: UnifiedInboxSnapshot | null) {
 /**
  * Sends the user's answer to a decision request as their own message to its thread. The server
  * resolves that one request by the message's id, so nothing else is called. The card leaves the
- * list at once; false means the message could not be queued and the card is back.
+ * list at once; false means queueing failed, null ignores a duplicate submit.
  */
 export async function sendDecisionCardMessage(input: {
   readonly environmentId: EnvironmentId;
   readonly request: DecisionRequest;
   readonly action: "accept" | "reply";
   readonly text: string;
-}): Promise<boolean> {
+}): Promise<boolean | null> {
   const { environmentId, request } = input;
   if (centerInboxId(request.externalRef) !== null) return false;
   const key = decisionRequestKey(environmentId, request.id);
+  // The keyboard and the send button can submit in the same frame, before the card unmounts.
+  if (sending.has(key)) return null;
+  if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
   const live = appAtomRegistry.get(
     serverEnvironment.unifiedInboxLive({ environmentId, input: {} }),
   );
-  const snapshot = AsyncResult.isSuccess(live) ? live.value : null;
-  if (snapshot !== null) {
-    setAnswered(key, snapshot);
-    setTimeout(() => {
-      if (appAtomRegistry.get(answeredDecisionRequestsAtom).get(key) === snapshot) {
-        setAnswered(key, null);
-      }
-    }, ANSWERED_HOLD_MS);
-  }
+  if (!AsyncResult.isSuccess(live)) return false;
+  const snapshot = live.value;
+  const current = snapshot.decisionRequests.find((entry) => entry.id === request.id);
+  if (
+    !current ||
+    current.threadId !== request.threadId ||
+    current.recommendation !== request.recommendation ||
+    current.title !== request.title ||
+    centerInboxId(current.externalRef) !== null
+  )
+    return false;
+  const queued = appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
+  if (
+    appAtomRegistry.get(answeredDecisionRequestsAtom).get(key) === snapshot ||
+    queuedDecisionRequestKeys(Object.values(queued).flat()).has(key)
+  )
+    return null;
+  sending.add(key);
+  setAnswered(key, snapshot);
   try {
     await enqueueThreadOutboxMessage({
       environmentId,
@@ -127,9 +143,16 @@ export async function sendDecisionCardMessage(input: {
       dispatchMode: "queue",
       createdAt: new Date().toISOString(),
     });
+    setTimeout(() => {
+      if (appAtomRegistry.get(answeredDecisionRequestsAtom).get(key) === snapshot) {
+        setAnswered(key, null);
+      }
+    }, ANSWERED_HOLD_MS);
     return true;
   } catch {
     setAnswered(key, null);
     return false;
+  } finally {
+    sending.delete(key);
   }
 }

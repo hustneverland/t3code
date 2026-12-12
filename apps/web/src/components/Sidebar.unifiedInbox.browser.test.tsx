@@ -1,3 +1,4 @@
+import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   DecisionRequestId,
@@ -18,7 +19,7 @@ import { render } from "../../test/render";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
-import { useProjects, useQuietThreadShells } from "../state/entities";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
 import { readUnifiedInboxSnapshot, useUnifiedInboxSnapshots } from "../state/unifiedInbox";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
@@ -140,6 +141,7 @@ function setup(input: {
   readonly threads?: ReadonlyArray<ReturnType<typeof thread>>;
   readonly snapshot?: UnifiedInboxSnapshot | null;
   readonly unifiedInbox?: boolean;
+  readonly oldServer?: boolean;
 }) {
   const stack = new DisposableStack();
   const previousSettings = getClientSettings();
@@ -154,6 +156,16 @@ function setup(input: {
     );
     vi.mocked(readUnifiedInboxSnapshot).mockReturnValue(next);
   };
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [
+        environmentId,
+        {
+          environment: { capabilities: input.oldServer ? {} : { unifiedInbox: true } },
+        } as unknown as EnvironmentServerConfig,
+      ],
+    ]),
+  );
   vi.mocked(useProjects).mockReturnValue([local]);
   vi.mocked(useQuietThreadShells).mockReturnValue([...(input.threads ?? ALL_THREADS)]);
   vi.mocked(useNowMinute).mockReturnValue(NOW_MINUTE);
@@ -161,6 +173,7 @@ function setup(input: {
   showSnapshot(input.snapshot === undefined ? snapshot() : input.snapshot);
   stack.defer(() => {
     __setClientSettingsForTests(previousSettings);
+    vi.mocked(useServerConfigs).mockReset();
     vi.mocked(useProjects).mockReset();
     vi.mocked(useQuietThreadShells).mockReset();
     vi.mocked(useNowMinute).mockReset();
@@ -207,6 +220,8 @@ it("lists what waits on the user first and folds answers and problems, in Chines
     keyOf(ownerWaiting),
     keyOf(pinnedWaiting),
   ]);
+  expect(rowOf(screen.container, ownerWaiting)?.textContent).toContain("Release watch");
+  expect(rowOf(screen.container, ownerWaiting)?.textContent).not.toContain("【负责人");
   expect(rowsUnder(screen.container, "owner")).toEqual([keyOf(ownerIdle)]);
   expect(rowsUnder(screen.container, "pinned")).toEqual([]);
   await expect
@@ -392,20 +407,41 @@ it("is one muted line when nothing waits, and is not shown while searching", asy
   await expect.element(screen.getByText("Scheduled digest")).toBeInTheDocument();
 });
 
-it("is Needs attention again with the setting off", async () => {
-  using _setup = setup({ unifiedInbox: false });
+it("warns when the center never answered instead of claiming the inbox is empty", async () => {
+  using _setup = setup({
+    threads: [ownerIdle],
+    snapshot: snapshot({
+      approvalCards: [],
+      decisionRequests: [],
+      approvalSync: { configured: true, failing: true, syncedAt: null },
+    }),
+  });
   await using screen = await render(sidebar());
-
-  // Every thread that wants a look is back on the shelf, unread background runs included.
+  await expect
+    .element(screen.getByTestId("sidebar-inbox-center-sync"))
+    .toMatchTextContent("Center unavailable");
   await expect
     .element(screen.getByTestId("sidebar-attention-header"))
-    .toMatchTextContent("Needs attention4");
-  expect(rowsUnder(screen.container, "attention").toSorted()).toEqual(
-    [keyOf(pinnedWaiting), keyOf(answered), keyOf(background), keyOf(failed)].toSorted(),
-  );
-  // Owners keep their shelf, as before the unified inbox.
-  expect(rowsUnder(screen.container, "owner")).toContain(keyOf(ownerWaiting));
-  await expect.element(screen.getByTestId("sidebar-inbox-decision")).not.toBeInTheDocument();
-  await expect.element(screen.getByTestId("sidebar-inbox-answered")).not.toBeInTheDocument();
-  expect(rowOf(screen.container, answered)?.textContent).not.toContain("Answered");
+    .not.toMatchTextContent("Nothing is waiting on you");
 });
+
+it.each([{ unifiedInbox: false }, { oldServer: true }])(
+  "keeps Needs attention for %o",
+  async (options) => {
+    using _setup = setup(options);
+    await using screen = await render(sidebar());
+
+    // Every thread that wants a look is back on the shelf, unread background runs included.
+    await expect
+      .element(screen.getByTestId("sidebar-attention-header"))
+      .toMatchTextContent("Needs attention4");
+    expect(rowsUnder(screen.container, "attention").toSorted()).toEqual(
+      [keyOf(pinnedWaiting), keyOf(answered), keyOf(background), keyOf(failed)].toSorted(),
+    );
+    // Owners keep their shelf, as before the unified inbox.
+    expect(rowsUnder(screen.container, "owner")).toContain(keyOf(ownerWaiting));
+    await expect.element(screen.getByTestId("sidebar-inbox-decision")).not.toBeInTheDocument();
+    await expect.element(screen.getByTestId("sidebar-inbox-answered")).not.toBeInTheDocument();
+    expect(rowOf(screen.container, answered)?.textContent).not.toContain("Answered");
+  },
+);

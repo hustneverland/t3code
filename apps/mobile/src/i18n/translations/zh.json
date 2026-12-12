@@ -718,8 +718,8 @@
       "count",
       "plural",
       {
-        "one": ["Asked for ", ["count"], " decision"],
-        "other": ["Asked for ", ["count"], " decisions"]
+        "one": ["已发起 ", ["count"], " 项拍板请求"],
+        "other": ["已发起 ", ["count"], " 项拍板请求"]
       }
     ]
   ],
@@ -728,8 +728,8 @@
       "count",
       "plural",
       {
-        "one": ["Tried to ask for ", ["count"], " decision"],
-        "other": ["Tried to ask for ", ["count"], " decisions"]
+        "one": ["尝试发起 ", ["count"], " 项拍板请求"],
+        "other": ["尝试发起 ", ["count"], " 项拍板请求"]
       }
     ]
   ],
@@ -738,8 +738,8 @@
       "count",
       "plural",
       {
-        "one": ["Withdrew ", ["count"], " decision request"],
-        "other": ["Withdrew ", ["count"], " decision requests"]
+        "one": ["已撤回 ", ["count"], " 项拍板请求"],
+        "other": ["已撤回 ", ["count"], " 项拍板请求"]
       }
     ]
   ],
@@ -748,8 +748,8 @@
       "count",
       "plural",
       {
-        "one": ["Tried to withdraw ", ["count"], " decision request"],
-        "other": ["Tried to withdraw ", ["count"], " decision requests"]
+        "one": ["尝试撤回 ", ["count"], " 项拍板请求"],
+        "other": ["尝试撤回 ", ["count"], " 项拍板请求"]
       }
     ]
   ],
@@ -10873,6 +10873,7 @@
   "c1988bc559018735": "钉钉卡",
   "15b08e084040887d": "中心单",
   "c4f08ece4669604b": "负责人会话",
+  "63b29d0461e1cb0a": "中心未连上",
   "c6115c83a59919e1": ["中心同步于 ", ["time"]],
   "9d8419ae066f8832": "重新排序",
   "912fa18b4e5bb780": "取消收尾",
