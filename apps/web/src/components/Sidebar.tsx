@@ -307,6 +307,9 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import { SidebarInboxEntryRow, SidebarWaitingHeader } from "./sidebar/SidebarInbox";
+import { splitSidebarInboxThreads } from "./sidebar/unifiedInbox.logic";
+import { useSidebarInbox } from "./sidebar/useSidebarInbox";
 
 function sameSidebarProviderEntries(
   left: ReadonlyMap<string, SidebarProviderEntry>,
@@ -402,6 +405,8 @@ interface SidebarThreadPartitionInput {
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly workingShelfEnabled: boolean;
+  /** Sorts what waits on the user into "Waiting on you" instead of Needs attention. */
+  readonly unifiedInbox: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
   readonly localLastVisitedAtById: Readonly<Record<string, string>>;
@@ -495,6 +500,9 @@ function useSidebarThreads(input: {
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+  // The unified inbox takes the Needs attention shelf's place, so it shares its precondition.
+  const unifiedInbox =
+    useClientSettings((s) => s.sidebarUnifiedInboxEnabled) && workingShelfEnabled;
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -560,13 +568,21 @@ function useSidebarThreads(input: {
     connectedEnvironmentIds,
     optimisticDrop,
     workingShelfEnabled,
+    unifiedInbox,
     sortActiveBySend: folderGroups !== null,
     localLastVisitedAtById,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
+  const inbox = useSidebarInbox({
+    threads: partition.inboxThreads,
+    environmentId: sidebarEnvironmentId,
+    allThreads: threads,
+    scopedThreads: scopedProjectKeys === null ? null : partition.visibleThreads,
+    waitingExpanded: attentionShelfExpanded,
+    routeThreadKey: routeRowThreadKey,
+  });
   const {
-    attentionThreads,
     ownerThreads,
     pinnedThreads,
     activeThreads,
@@ -574,6 +590,7 @@ function useSidebarThreads(input: {
     snoozedThreads,
     settledThreads,
   } = partition;
+  const attentionThreads = inbox?.waitingThreads ?? partition.attentionThreads;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes(
@@ -678,6 +695,8 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
+    attentionThreads,
+    inbox,
     threads,
     workingShelfEnabled,
     searchableThreads: [
@@ -762,6 +781,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     optimisticDrop,
     workingShelfEnabled,
+    unifiedInbox,
     sortActiveBySend,
     localLastVisitedAtById,
   } = input;
@@ -838,6 +858,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       } else if (section === "settled") {
         settled.push(thread);
       } else if (
+        !unifiedInbox &&
         workingShelfEnabled &&
         !inboxObservation.isWorking(thread) &&
         isThreadNeedsAttention(withLastVisitedAt(thread, threadKey), {
@@ -859,16 +880,36 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     observedReturnAt: inboxObservation.returnedAt,
   });
   const ownerOptions = { now: preciseNow, isWorking: inboxObservation.isWorking };
-  const sortedPinned = sortPinnedThreadsForSidebar(pinned);
+  // The unified inbox lifts what waits on the user out of its home section. A snoozed owner
+  // is not classified, and a row mid-drop keeps the place the user gave it.
+  const inboxThreads = unifiedInbox
+    ? splitSidebarInboxThreads({
+        owners,
+        pinned,
+        active,
+        working,
+        skip: (thread) => {
+          const threadKey = threadShellKey(thread);
+          return threadKey === optimisticDrop?.key || snoozedOwnerKeys.has(threadKey);
+        },
+        read: (thread) => withLastVisitedAt(thread, threadShellKey(thread)),
+        now: preciseNow,
+        isWorking: inboxObservation.isWorking,
+        observedReturnAt: inboxObservation.returnedAt,
+      })
+    : null;
+  const homes = inboxThreads ?? { owners, pinned, active, working };
+  const sortedPinned = sortPinnedThreadsForSidebar(homes.pinned);
   const sortedActive = sortActiveBySend
-    ? sortWorkingThreadsBySend(active)
+    ? sortWorkingThreadsBySend(homes.active)
     : workingShelfEnabled
-      ? sortInboxThreadsByReturn(active, inboxObservation.returnedAt)
-      : sortThreadsForSidebar(active);
+      ? sortInboxThreadsByReturn(homes.active, inboxObservation.returnedAt)
+      : sortThreadsForSidebar(homes.active);
   return {
     attentionThreads: sortedAttention,
-    ownerThreads: sortOwnerThreads(owners, ownerOptions),
-    ownerSummary: summarizeOwnerThreads(owners, ownerOptions),
+    inboxThreads,
+    ownerThreads: sortOwnerThreads(homes.owners, ownerOptions),
+    ownerSummary: summarizeOwnerThreads(homes.owners, ownerOptions),
     snoozedOwnerKeys,
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
@@ -888,7 +929,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
             preferredIds: optimisticDrop.order,
             getId: (thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
           }),
-    workingThreads: sortWorkingThreadsBySend(working),
+    workingThreads: sortWorkingThreadsBySend(homes.working),
     snoozedThreads: snoozed.toSorted(
       (left, right) =>
         firstValidTimestampMs(left.snoozedUntil ?? null) -
@@ -1524,6 +1565,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const {
     workingShelfEnabled,
     attentionThreads,
+    inbox,
     ownerThreads,
     ownerSummary,
     pinnedThreads,
@@ -2217,6 +2259,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   };
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
+  // Cards count too: the unified inbox can hold one while no thread is listed.
+  const topEntryCount = inbox?.waiting.length ?? attentionThreads.length;
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
@@ -2229,7 +2273,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
     if (
       !hasProjectFolders &&
-      attentionThreads.length +
+      topEntryCount +
         ownerThreads.length +
         pinnedThreads.length +
         activeThreads.length +
@@ -2241,7 +2285,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return [];
     }
     const items: SidebarListItem[] = [];
-    if (attentionThreads.length > 0) {
+    if (inbox !== null) {
+      items.push(...inbox.items);
+    } else if (attentionThreads.length > 0) {
       items.push({ kind: "marker", marker: "attention-header" });
       items.push(...rowsOf(visibleAttentionThreads, "attention"));
     }
@@ -2309,6 +2355,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
   const shelfExpansionKey = [
+    inbox?.layoutKey ?? "",
     attentionShelfExpanded,
     ownerShelfExpanded,
     workingShelfExpanded,
@@ -3737,7 +3784,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           {!isSearchingThreads &&
           !hasProjectFolders &&
           visibleDraftSessionCount === 0 &&
-          attentionThreads.length +
+          topEntryCount +
             ownerThreads.length +
             pinnedThreads.length +
             activeThreads.length +
@@ -3862,6 +3909,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           snoozeSupported={serverConfigs.has(thread.environmentId)}
                           pinningSupported={serverConfigs.has(thread.environmentId)}
                           isPinned={thread.pinnedAt != null}
+                          answered={inbox?.answeredThreadKeys.has(threadKey) === true}
+                          quietUnread={inbox !== null}
                           owner={section === "owner"}
                           {...(section === "owner"
                             ? ownerReceiptProps(
@@ -4080,6 +4129,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                           break;
                         case "attention-header":
+                          if (inbox !== null) {
+                            items.push(
+                              <SidebarWaitingHeader
+                                key="attention-shelf-header"
+                                count={inbox.waiting.length}
+                                expanded={attentionShelfExpanded}
+                                onToggle={toggleAttentionShelf}
+                              />,
+                            );
+                            break;
+                          }
                           items.push(
                             <SidebarSectionHeader
                               key="attention-shelf-header"
@@ -4098,7 +4158,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="owner-shelf-header"
                               marker="owner-header"
-                              {...(attentionThreads.length > 0 ? { className: "mt-2" } : {})}
+                              {...(inbox !== null || attentionThreads.length > 0
+                                ? { className: "mt-2" }
+                                : {})}
                               label={gt({
                                 context: "sidebar section: delegated owner threads",
                               })`Owners`}
@@ -4126,7 +4188,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="working-shelf-header"
                               marker="working-header"
-                              {...(attentionThreads.length + ownerThreads.length > 0
+                              {...(inbox !== null ||
+                              attentionThreads.length + ownerThreads.length > 0
                                 ? { className: "mt-2" }
                                 : {})}
                               label={gt({ context: "sidebar section" })`Working`}
@@ -4188,6 +4251,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           break;
+                        default:
+                          if (inbox !== null) {
+                            items.push(
+                              <SidebarInboxEntryRow
+                                key={item.marker}
+                                marker={item.marker}
+                                inbox={inbox}
+                                onOpenThread={navigateToThread}
+                              />,
+                            );
+                          }
                       }
                     }
                     return items;

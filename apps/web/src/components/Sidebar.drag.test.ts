@@ -638,7 +638,10 @@ describe("sidebar drag projection", () => {
   it("keeps Needs attention and Working at the top while previewing an inbox drop", () => {
     const items = [
       marker("attention-header"),
+      // Unified inbox entries sit among the section's rows and keep their places too.
+      marker("inbox:decision-request:env:1"),
       thread("n", "attention"),
+      marker("inbox:answered"),
       marker("working-header"),
       thread("w", "working"),
       pinnedHeader,
@@ -656,7 +659,9 @@ describe("sidebar drag projection", () => {
     );
     expect(result.get("a2")?.y).toBe(-83);
     expect(result.get(sidebarMarkerId("attention-header"))).toEqual(stationary);
+    expect(result.get(sidebarMarkerId("inbox:decision-request:env:1"))).toEqual(stationary);
     expect(result.get("n")).toEqual(stationary);
+    expect(result.get(sidebarMarkerId("inbox:answered"))).toEqual(stationary);
     expect(result.get(sidebarMarkerId("working-header"))).toEqual(stationary);
     expect(result.get("w")).toEqual(stationary);
   });

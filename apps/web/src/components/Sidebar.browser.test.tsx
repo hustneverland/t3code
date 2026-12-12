@@ -220,6 +220,11 @@ it("shows the selected environment's threads and can return to all environments"
 });
 
 it("shows Needs attention, Working, Pinned, and Recent section headers in Chinese", async () => {
+  // Needs attention is the list with the unified inbox turned off.
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarUnifiedInboxEnabled: false });
   const local = project("local-project");
   vi.mocked(useProjects).mockReturnValue([local]);
   vi.mocked(useQuietThreadShells).mockReturnValue([
@@ -382,6 +387,11 @@ it("collapses Pinned and Recent from their headers, keeps the open thread, and r
 });
 
 it("lists owner threads on their own shelf below Needs attention, in Chinese", async () => {
+  // Needs attention is the list with the unified inbox turned off.
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarUnifiedInboxEnabled: false });
   const local = project("local-project");
   const fixture = (id: string, title: string, overrides: object = {}) =>
     makeThreadFixture({
@@ -488,6 +498,12 @@ describe("owner shelf follow-ups", () => {
     });
 
   it("keeps settled owners out, names empty owners, shows idle, and counts only decisions", async () => {
+    // The shelf counts owners waiting on the user only while the unified inbox is off; with it
+    // on they list under Waiting on you instead.
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarUnifiedInboxEnabled: false });
     vi.mocked(useProjects).mockReturnValue([local]);
     vi.mocked(useQuietThreadShells).mockReturnValue([
       fixture("owner-approval", "【负责人】审批中", { hasPendingApprovals: true }),

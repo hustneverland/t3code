@@ -843,6 +843,46 @@
       }
     ]
   ],
+  "ac2525bf1f6bcbe4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Asked for ", ["count"], " decision"],
+        "other": ["Asked for ", ["count"], " decisions"]
+      }
+    ]
+  ],
+  "9ebf39ac4e53d3a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to ask for ", ["count"], " decision"],
+        "other": ["Tried to ask for ", ["count"], " decisions"]
+      }
+    ]
+  ],
+  "63674467b9ce1015": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Withdrew ", ["count"], " decision request"],
+        "other": ["Withdrew ", ["count"], " decision requests"]
+      }
+    ]
+  ],
+  "727e5cda8b9fd41b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to withdraw ", ["count"], " decision request"],
+        "other": ["Tried to withdraw ", ["count"], " decision requests"]
+      }
+    ]
+  ],
   "f228a8b0988c3d29": [
     [
       "count",
@@ -18744,6 +18784,7 @@
   "34e6a30e96e3a25c": "Regroupement des projets",
   "c1ad7ceaf68ebad5": "Ordre des projets",
   "557a6e22489fb58d": "Section En cours",
+  "1c99f0558d3f3581": "Unified inbox",
   "2cbe9321e5d8acd4": "Clore automatiquement les fils inactifs",
   "388f38e8ab00ab3f": "Garder les fils avec une PR",
   "b30df6c651944a20": "Clore automatiquement les fils fusionnés",
@@ -18787,6 +18828,7 @@
   "dc07aa37cbf0c321": "Regroupement des projets",
   "2d56fec612cd7754": "Réinitialiser l’ordre des projets à la valeur par défaut",
   "a5169b903d6a9126": "Réinitialiser la section En cours à la valeur par défaut",
+  "c9585c119a68d03a": "Reset unified inbox to default",
   "3ab816eed991790d": "Confirmations",
   "4eb6ec087020ac5a": "Réinitialiser la confirmation avant de désépingler à la valeur par défaut",
   "9bbc5272ef9e9c14": "Confirmer avant de désépingler un fil",
@@ -18926,6 +18968,7 @@
   "83ca942c7163904f": "Regroupe les dépôts identiques de tous les environnements.",
   "609da998ca13521e": "Ordre des projets dans le sélecteur de la barre latérale et dans la palette de commandes.",
   "b4c541137a76b351": "Regroupe les fils en cours et en surveillance dans une section En cours. Ils reviennent en haut de la boîte de réception quand ils ont besoin de vous. La barre latérale classique de Labs n’a pas de section En cours.",
+  "b70cb20ca90d72d7": "Show only what waits on you at the top; fold answers and problems into one line each. Turn off to bring back Needs attention.",
   "e815f49e5abedcfd": "Demande confirmation avant de désépingler un fil.",
   "41210f99adeeba78": "Exige un second clic sur le bouton d’archivage du fil avant de l’archiver.",
   "84f3d2cefc8d2a74": "Demande confirmation avant de supprimer un fil et son historique de discussion.",
@@ -20770,6 +20813,7 @@
   "79cc709a153be9b7": "utilisation quota limite de débit réinitialisation réveil récupérer continuer",
   "97159b8f9c3349a4": "utilisation quota limite de débit réinitialisation récupérer continuer",
   "cac7d70a0cd22347": "masquer regrouper en cours surveillance fils boîte de réception barre latérale étagère",
+  "ebe8ad4496f7f688": "waiting on you answered problems needs attention approval decision sidebar shelf",
   "743dda5e37bdd614": "bêta dossiers arborescence de projets barre latérale classique",
   "43eeee8c6cc810b8": "bêta barre latérale classique lignes de dossier multiligne branche détails pull request",
   "87826b0c9c56666e": "masquer appels d’outils commandes modifications recherches journal de travail activité discussion silencieuse zen réponses finales uniquement",
@@ -21058,6 +21102,27 @@
   "4845d80ee1fe19a3": "Jusqu’à résolution",
   "8ecce321b138f497": "Pendant 1 heure",
   "ade891d044b9530c": "Jusqu’à demain",
+  "3f3d43d4d8f7c4c6": "Nothing is waiting on you",
+  "225f275f1a932661": "Waiting on you",
+  "7752c4f90b8a054f": "Red line",
+  "bbe0a0667bbb52d6": "Waiting for your call",
+  "042580cac91dee2f": ["Recommendation: ", ["text"]],
+  "3281634864efba50": ["Why only you: ", ["text"]],
+  "9ec5b2e56a4c8568": "Reply to this request",
+  "f0ae54055fbc1ddb": "Send",
+  "6c955d02943c448e": "Go with the recommendation",
+  "b6612968aef91c26": "Reply",
+  "1dba440e3031efa3": "Open thread",
+  "11359686ddc94d32": "Approval card",
+  "73278840015f25f9": "DingTalk card",
+  "fa706e3f1cdb77d7": "Center ticket",
+  "06ab379852ee7a00": "Owner thread",
+  "730ffba23735b243": "Decide in DingTalk",
+  "c6115c83a59919e1": ["Center synced at ", ["time"]],
+  "ce46833cd9c3466e": ["Check-in at ", ["time"], " passed with no word"],
+  "b4704967ab20a0a8": "Problems",
+  "70eaa577fb2f8225": "Answered",
+  "afa74b351d8088d9": "You asked, it answered, you have not looked",
   "7737f15cc36390b8": ", a besoin de vous",
   "47b0ec14afc8d78e": ", en échec",
   "d65c42826207b5ea": ", terminé",
@@ -21323,6 +21388,17 @@
   "3d9a2f6b9c114039": "Fournisseurs",
   "f4baf8deafbb227d": "Ignorés",
   "f938bb483eb3d189": "redémarre en dernier",
+  "0217a632a01cd539": "Expired",
+  "8d7622a260241b56": [["count"], " min left"],
+  "1df2ff3fac45aa00": [["count"], " h left"],
+  "eb95fd3c27778fc3": [["count"], " d left"],
+  "2c2664d240e80efb": ["Waited ", ["duration"]],
+  "b4083549d55eebb1": "Money out",
+  "41cffb1052f5dd6f": "Sending to customers or outside",
+  "9ef0a75ca79b5ad4": "Irreversible deletion",
+  "1ad849b4a4f3a249": "Loosening security or permissions",
+  "7ddfc40148d19e1d": "Changing global rules or shared skills",
+  "2c0b1710985be915": "Your own statement",
   "c7a96a282279387e": "mettez à jour T3 Code sur cette machine",
   "4a537961b4c9ed6d": "non connecté",
   "b65827a0bb2842d9": "nécessite une mise à jour manuelle",
@@ -21581,6 +21657,9 @@
     ["version"],
     " depuis le bouton de mise à jour."
   ],
+  "dec1e06cb88d2fca": ["Copied \"", ["command"], "\". Send it to the approval bot in DingTalk."],
+  "35ab8809895cdd5d": "Could not copy the command for DingTalk",
+  "c4811932b4ce0642": ["Go with the recommendation for \"", ["title"], "\": ", ["recommendation"]],
   "9e415f0ae5ad30e1": "Mise à jour du fournisseur interrompue",
   "aed147971ae54e39": "Échec de la copie",
   "6f1987ad33d55517": ["Saturation et luminosité de ", ["label"]],

@@ -784,6 +784,10 @@ type SidebarThreadRowProps = {
   /** The owner's check-in, resolved by the sidebar on the clock it sorts by. */
   ownerReceiptAt?: string | null | undefined;
   ownerReceiptOverdue?: boolean | undefined;
+  /** Unified inbox: the user's own question has an answer they have not opened. */
+  answered?: boolean | undefined;
+  /** Unified inbox: an unread completion asks nothing of the user, so its dot is blue. */
+  quietUnread?: boolean | undefined;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -962,7 +966,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
-  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
+  // An answer on a thread never opened has no visit to compare with, so the inbox's read counts.
+  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt }) || props.answered === true;
   const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
@@ -971,6 +976,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
     thread.settledOverride !== "settled";
   const showUnreadRedDot = shouldShowThreadUnreadDot({ status, isUnread, isWoke });
+  const unreadDotColor =
+    props.quietUnread && status === "ready" && !isWoke ? "bg-info" : "bg-destructive";
   const shouldRecede = shouldRecedeSidebarThread({
     status,
     isUnread,
@@ -1034,7 +1041,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       }
                     : isUnread
                       ? {
-                          label: gt({ context: "thread status" })`Done`,
+                          label: props.answered
+                            ? gt({
+                                context:
+                                  "unified inbox: the user's own question has an unread answer",
+                              })`Answered`
+                            : gt({ context: "thread status" })`Done`,
                           icon: "done" as const,
                           className: "text-success-foreground",
                         }
@@ -1504,7 +1516,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         <span
           aria-hidden
           data-testid="sidebar-unread-dot"
-          className="pointer-events-none absolute -top-0.5 -right-0.5 size-2 rounded-full bg-destructive ring-1 ring-sidebar"
+          className={cn(
+            "pointer-events-none absolute -top-0.5 -right-0.5 size-2 rounded-full ring-1 ring-sidebar",
+            unreadDotColor,
+          )}
         />
       ) : null}
     </span>
@@ -1867,7 +1882,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <span
                   aria-hidden
                   data-testid="sidebar-unread-dot"
-                  className="size-2 shrink-0 rounded-full bg-destructive"
+                  className={cn("size-2 shrink-0 rounded-full", unreadDotColor)}
                 />
               ) : null
             ) : (
@@ -1888,7 +1903,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     aria-hidden
                     data-testid="sidebar-unread-dot"
                     className={cn(
-                      "pointer-events-none size-2 rounded-full bg-destructive ring-1 ring-sidebar",
+                      "pointer-events-none size-2 rounded-full ring-1 ring-sidebar",
+                      unreadDotColor,
                       props.project && "absolute -top-0.5 -right-0.5",
                     )}
                   />
@@ -2144,7 +2160,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <span
                   aria-hidden
                   data-testid="sidebar-unread-dot"
-                  className="size-2 shrink-0 rounded-full bg-destructive"
+                  className={cn("size-2 shrink-0 rounded-full", unreadDotColor)}
                 />
               ) : null}
               {renderLine("top", topTokens.slice(0, leadingTopTokens))}

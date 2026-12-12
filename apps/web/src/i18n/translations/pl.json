@@ -929,6 +929,46 @@
       }
     ]
   ],
+  "ac2525bf1f6bcbe4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Asked for ", ["count"], " decision"],
+        "other": ["Asked for ", ["count"], " decisions"]
+      }
+    ]
+  ],
+  "9ebf39ac4e53d3a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to ask for ", ["count"], " decision"],
+        "other": ["Tried to ask for ", ["count"], " decisions"]
+      }
+    ]
+  ],
+  "63674467b9ce1015": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Withdrew ", ["count"], " decision request"],
+        "other": ["Withdrew ", ["count"], " decision requests"]
+      }
+    ]
+  ],
+  "727e5cda8b9fd41b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to withdraw ", ["count"], " decision request"],
+        "other": ["Tried to withdraw ", ["count"], " decision requests"]
+      }
+    ]
+  ],
   "f228a8b0988c3d29": [
     [
       "count",
@@ -20066,6 +20106,7 @@
   "34e6a30e96e3a25c": "Grupowanie projektów",
   "c1ad7ceaf68ebad5": "Kolejność projektów",
   "557a6e22489fb58d": "Sekcja robocza",
+  "1c99f0558d3f3581": "Unified inbox",
   "2cbe9321e5d8acd4": "Automatyczne dokańczanie nieaktywnych wątków",
   "388f38e8ab00ab3f": "Zostawiaj wątki z pull requestem",
   "b30df6c651944a20": "Automatyczne dokańczanie scalonych wątków",
@@ -20109,6 +20150,7 @@
   "dc07aa37cbf0c321": "Grupowanie projektów",
   "2d56fec612cd7754": "Zresetuj kolejność projektów do domyślnej",
   "a5169b903d6a9126": "Zresetuj sekcję roboczą do domyślnej",
+  "c9585c119a68d03a": "Reset unified inbox to default",
   "3ab816eed991790d": "Potwierdzenia",
   "4eb6ec087020ac5a": "Zresetuj potwierdzenie odpięcia do domyślnego",
   "9bbc5272ef9e9c14": "Potwierdzaj odpinanie wątków",
@@ -20248,6 +20290,7 @@
   "83ca942c7163904f": "Łącz pasujące repozytoria między środowiskami.",
   "609da998ca13521e": "Kolejność projektów w selektorze projektów na pasku bocznym i palecie poleceń.",
   "b4c541137a76b351": "Zwiń wątki robocze i monitorowane do sekcji roboczej. Wracają na górę skrzynki odbiorczej, gdy potrzebują Cię. Nudny pasek boczny w Laboratorium nie ma sekcji roboczej.",
+  "b70cb20ca90d72d7": "Show only what waits on you at the top; fold answers and problems into one line each. Turn off to bring back Needs attention.",
   "e815f49e5abedcfd": "Pytaj przed odpięciem wątku z sekcji przypiętych.",
   "41210f99adeeba78": "Wymagaj drugiego kliknięcia akcji archiwizacji w wierszu, zanim wątek zostanie zarchiwizowany.",
   "84f3d2cefc8d2a74": "Pytaj przed usunięciem wątku i jego historii czatu.",
@@ -22131,6 +22174,7 @@
   "79cc709a153be9b7": "użycie limit limit zapytań reset obudź odzyskaj kontynuuj",
   "97159b8f9c3349a4": "użycie limit limit zapytań reset odzyskaj kontynuuj",
   "cac7d70a0cd22347": "ukryj zwiń uruchomione monitorowane wątki skrzynka panel boczny półka",
+  "ebe8ad4496f7f688": "waiting on you answered problems needs attention approval decision sidebar shelf",
   "743dda5e37bdd614": "beta foldery drzewo projektu klasyczny panel boczny",
   "43eeee8c6cc810b8": "beta nudny panel boczny foldery wiersze wielolinijkowe gałąź pull request szczegóły",
   "87826b0c9c56666e": "ukryj wywołania narzędzi komendy edycje wyszukiwania dziennik pracy aktywność cichy czat zen tylko ostateczne odpowiedzi",
@@ -22483,6 +22527,27 @@
   "4845d80ee1fe19a3": "Do ustąpienia problemu",
   "8ecce321b138f497": "Na 1 godzinę",
   "ade891d044b9530c": "Do jutra",
+  "3f3d43d4d8f7c4c6": "Nothing is waiting on you",
+  "225f275f1a932661": "Waiting on you",
+  "7752c4f90b8a054f": "Red line",
+  "bbe0a0667bbb52d6": "Waiting for your call",
+  "042580cac91dee2f": ["Recommendation: ", ["text"]],
+  "3281634864efba50": ["Why only you: ", ["text"]],
+  "9ec5b2e56a4c8568": "Reply to this request",
+  "f0ae54055fbc1ddb": "Send",
+  "6c955d02943c448e": "Go with the recommendation",
+  "b6612968aef91c26": "Reply",
+  "1dba440e3031efa3": "Open thread",
+  "11359686ddc94d32": "Approval card",
+  "73278840015f25f9": "DingTalk card",
+  "fa706e3f1cdb77d7": "Center ticket",
+  "06ab379852ee7a00": "Owner thread",
+  "730ffba23735b243": "Decide in DingTalk",
+  "c6115c83a59919e1": ["Center synced at ", ["time"]],
+  "ce46833cd9c3466e": ["Check-in at ", ["time"], " passed with no word"],
+  "b4704967ab20a0a8": "Problems",
+  "70eaa577fb2f8225": "Answered",
+  "afa74b351d8088d9": "You asked, it answered, you have not looked",
   "7737f15cc36390b8": ", potrzebuje Ciebie",
   "47b0ec14afc8d78e": ", niepowodzenie",
   "d65c42826207b5ea": ", gotowe",
@@ -22786,6 +22851,17 @@
   "3d9a2f6b9c114039": "Dostawcy",
   "f4baf8deafbb227d": "Pominięte",
   "f938bb483eb3d189": "uruchamia się ponownie jako ostatni",
+  "0217a632a01cd539": "Expired",
+  "8d7622a260241b56": [["count"], " min left"],
+  "1df2ff3fac45aa00": [["count"], " h left"],
+  "eb95fd3c27778fc3": [["count"], " d left"],
+  "2c2664d240e80efb": ["Waited ", ["duration"]],
+  "b4083549d55eebb1": "Money out",
+  "41cffb1052f5dd6f": "Sending to customers or outside",
+  "9ef0a75ca79b5ad4": "Irreversible deletion",
+  "1ad849b4a4f3a249": "Loosening security or permissions",
+  "7ddfc40148d19e1d": "Changing global rules or shared skills",
+  "2c0b1710985be915": "Your own statement",
   "c7a96a282279387e": "zaktualizuj T3 Code na tym komputerze",
   "4a537961b4c9ed6d": "niepołączony",
   "b65827a0bb2842d9": "wymaga ręcznej aktualizacji",
@@ -23076,6 +23152,9 @@
     ["version"],
     " ponownie z przycisku aktualizacji."
   ],
+  "dec1e06cb88d2fca": ["Copied \"", ["command"], "\". Send it to the approval bot in DingTalk."],
+  "35ab8809895cdd5d": "Could not copy the command for DingTalk",
+  "c4811932b4ce0642": ["Go with the recommendation for \"", ["title"], "\": ", ["recommendation"]],
   "9e415f0ae5ad30e1": "Aktualizacja dostawcy przerwana",
   "aed147971ae54e39": "Nie udało się skopiować",
   "6f1987ad33d55517": ["Nasycenie i jasność: ", ["label"]],

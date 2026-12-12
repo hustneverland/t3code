@@ -838,6 +838,46 @@
       }
     ]
   ],
+  "ac2525bf1f6bcbe4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Asked for ", ["count"], " decision"],
+        "other": ["Asked for ", ["count"], " decisions"]
+      }
+    ]
+  ],
+  "9ebf39ac4e53d3a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to ask for ", ["count"], " decision"],
+        "other": ["Tried to ask for ", ["count"], " decisions"]
+      }
+    ]
+  ],
+  "63674467b9ce1015": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Withdrew ", ["count"], " decision request"],
+        "other": ["Withdrew ", ["count"], " decision requests"]
+      }
+    ]
+  ],
+  "727e5cda8b9fd41b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to withdraw ", ["count"], " decision request"],
+        "other": ["Tried to withdraw ", ["count"], " decision requests"]
+      }
+    ]
+  ],
   "f228a8b0988c3d29": [
     [
       "count",
@@ -18644,6 +18684,7 @@
   "34e6a30e96e3a25c": "Agrupación de proyectos",
   "c1ad7ceaf68ebad5": "Orden de proyectos",
   "557a6e22489fb58d": "Sección En curso",
+  "1c99f0558d3f3581": "Unified inbox",
   "2cbe9321e5d8acd4": "Resolver automáticamente los hilos inactivos",
   "388f38e8ab00ab3f": "Mantener los hilos con PR",
   "b30df6c651944a20": "Resolver automáticamente los hilos fusionados",
@@ -18687,6 +18728,7 @@
   "dc07aa37cbf0c321": "Agrupación de proyectos",
   "2d56fec612cd7754": "Restablecer el orden de proyectos al valor predeterminado",
   "a5169b903d6a9126": "Restablecer la sección En curso al valor predeterminado",
+  "c9585c119a68d03a": "Reset unified inbox to default",
   "3ab816eed991790d": "Confirmaciones",
   "4eb6ec087020ac5a": "Restablecer la confirmación al desfijar al valor predeterminado",
   "9bbc5272ef9e9c14": "Confirmar al desfijar hilos",
@@ -18826,6 +18868,7 @@
   "83ca942c7163904f": "Combina los repositorios coincidentes de distintos entornos.",
   "609da998ca13521e": "Orden de los proyectos en el selector de la barra lateral y en la paleta de comandos.",
   "b4c541137a76b351": "Agrupa los hilos activos y en seguimiento en la sección En curso. Vuelven arriba de la bandeja de entrada cuando te necesitan. La barra lateral simple (en Experimentos) no tiene sección En curso.",
+  "b70cb20ca90d72d7": "Show only what waits on you at the top; fold answers and problems into one line each. Turn off to bring back Needs attention.",
   "e815f49e5abedcfd": "Pregunta antes de desfijar un hilo de la sección de fijados.",
   "41210f99adeeba78": "Pide un segundo clic en la acción de archivar antes de archivar un hilo.",
   "84f3d2cefc8d2a74": "Pregunta antes de eliminar un hilo y su historial de chat.",
@@ -20640,6 +20683,7 @@
   "79cc709a153be9b7": "uso cuota límite de uso restablecer reactivar recuperar continuar",
   "97159b8f9c3349a4": "uso cuota límite de uso restablecer recuperar continuar",
   "cac7d70a0cd22347": "ocultar agrupar en ejecución seguimiento hilos bandeja de entrada barra lateral estante en curso",
+  "ebe8ad4496f7f688": "waiting on you answered problems needs attention approval decision sidebar shelf",
   "743dda5e37bdd614": "beta carpetas proyecto árbol barra lateral clásica",
   "43eeee8c6cc810b8": "beta barra lateral simple boring sidebar filas de carpetas multilínea rama pull request detalles",
   "87826b0c9c56666e": "ocultar llamadas a herramientas comandos ediciones búsquedas registro de trabajo actividad chat silencioso zen solo respuestas finales",
@@ -20938,6 +20982,27 @@
   "4845d80ee1fe19a3": "Hasta que se resuelva",
   "8ecce321b138f497": "Durante 1 hora",
   "ade891d044b9530c": "Hasta mañana",
+  "3f3d43d4d8f7c4c6": "Nothing is waiting on you",
+  "225f275f1a932661": "Waiting on you",
+  "7752c4f90b8a054f": "Red line",
+  "bbe0a0667bbb52d6": "Waiting for your call",
+  "042580cac91dee2f": ["Recommendation: ", ["text"]],
+  "3281634864efba50": ["Why only you: ", ["text"]],
+  "9ec5b2e56a4c8568": "Reply to this request",
+  "f0ae54055fbc1ddb": "Send",
+  "6c955d02943c448e": "Go with the recommendation",
+  "b6612968aef91c26": "Reply",
+  "1dba440e3031efa3": "Open thread",
+  "11359686ddc94d32": "Approval card",
+  "73278840015f25f9": "DingTalk card",
+  "fa706e3f1cdb77d7": "Center ticket",
+  "06ab379852ee7a00": "Owner thread",
+  "730ffba23735b243": "Decide in DingTalk",
+  "c6115c83a59919e1": ["Center synced at ", ["time"]],
+  "ce46833cd9c3466e": ["Check-in at ", ["time"], " passed with no word"],
+  "b4704967ab20a0a8": "Problems",
+  "70eaa577fb2f8225": "Answered",
+  "afa74b351d8088d9": "You asked, it answered, you have not looked",
   "7737f15cc36390b8": ", te necesita",
   "47b0ec14afc8d78e": ", con errores",
   "d65c42826207b5ea": ", terminado",
@@ -21205,6 +21270,17 @@
   "3d9a2f6b9c114039": "Proveedores",
   "f4baf8deafbb227d": "Omitido",
   "f938bb483eb3d189": "se reinicia el último",
+  "0217a632a01cd539": "Expired",
+  "8d7622a260241b56": [["count"], " min left"],
+  "1df2ff3fac45aa00": [["count"], " h left"],
+  "eb95fd3c27778fc3": [["count"], " d left"],
+  "2c2664d240e80efb": ["Waited ", ["duration"]],
+  "b4083549d55eebb1": "Money out",
+  "41cffb1052f5dd6f": "Sending to customers or outside",
+  "9ef0a75ca79b5ad4": "Irreversible deletion",
+  "1ad849b4a4f3a249": "Loosening security or permissions",
+  "7ddfc40148d19e1d": "Changing global rules or shared skills",
+  "2c0b1710985be915": "Your own statement",
   "c7a96a282279387e": "actualiza T3 Code en ese equipo",
   "4a537961b4c9ed6d": "sin conexión",
   "b65827a0bb2842d9": "requiere una actualización manual",
@@ -21460,6 +21536,9 @@
     ["version"],
     " desde el botón de actualizar."
   ],
+  "dec1e06cb88d2fca": ["Copied \"", ["command"], "\". Send it to the approval bot in DingTalk."],
+  "35ab8809895cdd5d": "Could not copy the command for DingTalk",
+  "c4811932b4ce0642": ["Go with the recommendation for \"", ["title"], "\": ", ["recommendation"]],
   "9e415f0ae5ad30e1": "Actualización del proveedor interrumpida",
   "aed147971ae54e39": "No se pudo copiar",
   "6f1987ad33d55517": ["Saturación y brillo de ", ["label"]],

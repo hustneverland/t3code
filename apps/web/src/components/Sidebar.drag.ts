@@ -190,7 +190,17 @@ export function createSidebarSortingStrategy(input: {
     const attentionHeader = items.find(
       (item) => item.kind === "marker" && item.marker === "attention-header",
     );
-    const attentionShelf = attentionHeader ? [attentionHeader, ...groups.attention] : [];
+    // Nothing drops into this section, so it keeps its order, unified inbox entries included.
+    const attentionStart = attentionHeader ? items.indexOf(attentionHeader) : -1;
+    const attentionEnd = items.findIndex(
+      (item, index) =>
+        index > attentionStart && item.kind === "marker" && !item.marker.startsWith("inbox:"),
+    );
+    const attentionShelf = attentionHeader
+      ? items
+          .slice(attentionStart, attentionEnd === -1 ? items.length : attentionEnd)
+          .filter((item) => item.kind === "marker" || item.key !== active.key)
+      : [];
     const ownerHeader = items.find(
       (item) => item.kind === "marker" && item.marker === "owner-header",
     );

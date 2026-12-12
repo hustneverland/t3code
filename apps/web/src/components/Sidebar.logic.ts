@@ -253,7 +253,10 @@ export type SidebarListMarker =
   | "pinned-divider"
   | "working-header"
   | "snoozed-header"
-  | "settled-header";
+  | "settled-header"
+  // A unified inbox entry that is not a thread row. It sits under the attention header, so
+  // drops read it as part of that section.
+  | `inbox:${string}`;
 
 export function sidebarMarkerId(marker: SidebarListMarker): string {
   return `${SIDEBAR_MARKER_PREFIX}${marker}`;

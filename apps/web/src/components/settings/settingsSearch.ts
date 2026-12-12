@@ -521,6 +521,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "unified-inbox",
+    title: msg("Unified inbox"),
+    to: "/settings/general",
+    searchTerms: [
+      msg("waiting on you answered problems needs attention approval decision sidebar shelf"),
+    ],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",

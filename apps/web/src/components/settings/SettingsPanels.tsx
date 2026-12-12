@@ -551,6 +551,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.sidebarUnifiedInboxEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarUnifiedInboxEnabled
+      ? [gt`Unified inbox`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -741,6 +744,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarUnifiedInboxEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarUnifiedInboxEnabled,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -984,6 +988,37 @@ export function GeneralSettingsPanel() {
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
               aria-label={gt`Working section`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("unified-inbox")}
+          description={
+            <T>
+              Show only what waits on you at the top; fold answers and problems into one line each.
+              Turn off to bring back Needs attention.
+            </T>
+          }
+          resetAction={
+            settings.sidebarUnifiedInboxEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarUnifiedInboxEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset unified inbox to default`}
+                onClick={() =>
+                  updateSettings({
+                    sidebarUnifiedInboxEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarUnifiedInboxEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarUnifiedInboxEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ sidebarUnifiedInboxEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Unified inbox`}
             />
           }
         />
