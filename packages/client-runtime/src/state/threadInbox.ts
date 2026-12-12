@@ -1,4 +1,6 @@
 // @effect-diagnostics globalTimers:off - Shelf placement timers run in web and native clients, outside an Effect runtime.
+import type { DecisionRequest, EnvironmentId } from "@t3tools/contracts";
+import { threadKey } from "./entities.ts";
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import { toSortableTimestamp } from "./threadSort.ts";
 import {
@@ -8,6 +10,28 @@ import {
   threadWokeAt,
   type ThreadSnoozeShell,
 } from "./threadSettled.ts";
+
+/** A request still needs an answer even when it is folded into a center approval card. */
+export function answersWithoutOpenDecisions<
+  T extends Pick<EnvironmentThreadShell, "environmentId" | "id">,
+>(
+  answers: ReadonlyArray<T>,
+  inboxes: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly decisionRequests: ReadonlyArray<DecisionRequest>;
+  }>,
+): ReadonlyArray<T> {
+  if (answers.length === 0) return answers;
+  const waiting = new Set<string>();
+  for (const { environmentId, decisionRequests } of inboxes) {
+    for (const { threadId } of decisionRequests) {
+      waiting.add(threadKey({ environmentId, threadId }));
+    }
+  }
+  return answers.filter(
+    ({ environmentId, id }) => !waiting.has(threadKey({ environmentId, threadId: id })),
+  );
+}
 
 type WorkingThreadInput = Pick<
   EnvironmentThreadShell,

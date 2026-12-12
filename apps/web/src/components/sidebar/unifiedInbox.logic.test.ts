@@ -200,6 +200,26 @@ describe("buildSidebarInbox", () => {
     expect(inbox.centerSyncedAt).toBeNull();
   });
 
+  it("suppresses answers only in the environment of the open decision, even when merged", () => {
+    const local = thread("owner");
+    const remote = thread("owner", { environmentId: EnvironmentId.make("remote") });
+    const answers = (decisionRequests: DecisionRequest[]) =>
+      buildSidebarInbox({
+        threads: { ...NO_THREADS, answered: [local, remote] },
+        snapshots: [
+          {
+            environmentId,
+            snapshot: snapshot({ decisionRequests, approvalCards: [card(7, at(50))] }),
+          },
+        ],
+        sentRequests: new Map(),
+        isRequestListed: () => true,
+      }).answered;
+    expect(answers([request("joined", { externalRef: "center:inbox:7" })])).toEqual([remote]);
+    expect(answers([request("another")])).toEqual([remote]);
+    expect(answers([])).toEqual([local, remote]);
+  });
+
   it("hides a request the project filter does not list, and one just answered from its card", () => {
     const answered = request("answered");
     const sentFrom = snapshot({ decisionRequests: [answered, request("hidden")] });

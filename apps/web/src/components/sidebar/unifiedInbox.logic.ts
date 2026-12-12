@@ -5,6 +5,7 @@ import {
   resolveOwnerReceipt,
   type OwnerThreadInput,
 } from "@t3tools/client-runtime/state/owner-threads";
+import { answersWithoutOpenDecisions } from "@t3tools/client-runtime/state/thread-inbox";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   buildWaitingItems,
@@ -163,13 +164,14 @@ export function buildSidebarInbox<T extends SidebarInboxThread>(input: {
   const snapshotByEnvironment = new Map(
     input.snapshots.map(({ environmentId, snapshot }) => [environmentId, snapshot] as const),
   );
+  const inboxes = input.snapshots.map(({ environmentId, snapshot }) => ({
+    environmentId,
+    decisionRequests: snapshot.decisionRequests,
+    approvalCards: snapshot.approvalCards,
+  }));
   const waiting = buildWaitingItems({
     threads: input.threads.awaiting,
-    inboxes: input.snapshots.map(({ environmentId, snapshot }) => ({
-      environmentId,
-      decisionRequests: snapshot.decisionRequests,
-      approvalCards: snapshot.approvalCards,
-    })),
+    inboxes,
   }).filter((item) => {
     if (item.kind !== "decision-request") return true;
     if (!input.isRequestListed(item.environmentId, item.request)) return false;
@@ -193,7 +195,7 @@ export function buildSidebarInbox<T extends SidebarInboxThread>(input: {
   return {
     waiting,
     waitingThreads: waiting.flatMap((item) => (item.kind === "thread" ? [item.thread] : [])),
-    answered: input.threads.answered,
+    answered: answersWithoutOpenDecisions(input.threads.answered, inboxes),
     problems: input.threads.problems,
     centerSyncedAt,
   };

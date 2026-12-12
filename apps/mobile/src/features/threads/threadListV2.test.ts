@@ -3139,7 +3139,6 @@ describe("Unified inbox", () => {
       "v2-inbox-fold:answered",
       "answered:pinned-answered",
       "answered:answered",
-      "answered:owner-answered",
       "v2-inbox-fold:problems",
       "problems:failed",
       "problems:owner-overdue",
@@ -3180,7 +3179,7 @@ describe("Unified inbox", () => {
       "v2-inbox-fold:problems",
     ]);
     expect(list(layout).filter((item) => item.type === "v2-inbox-fold")).toMatchObject([
-      { kind: "answered", count: 3, summary: null, expanded: false },
+      { kind: "answered", count: 2, summary: null, expanded: false },
       { kind: "problems", count: 2, summary: "Failed", expanded: false },
     ]);
   });
@@ -3196,7 +3195,7 @@ describe("Unified inbox", () => {
     expect(flags).toMatchObject({
       answered: { answered: true, unread: false },
       "pinned-answered": { answered: true, unread: false },
-      "owner-answered": { answered: true, unread: false },
+      "owner-answered": { answered: false, unread: false },
       "scheduled-done": { answered: false, unread: true },
       failed: { answered: false, unread: false },
       "owner-overdue": { answered: false, unread: false },
@@ -3231,6 +3230,16 @@ describe("Unified inbox", () => {
     expect(parked.inbox).toMatchObject({ waitingCount: 0, answered: [], problems: [] });
     expect(parked.items).toMatchObject([{ owner: true, snoozed: true }]);
     expect(parked.items[0]?.answered).toBeUndefined();
+  });
+
+  it("marks the owner answered only after the last merged decision goes away", () => {
+    const waiting = inbox({
+      decisionRequests: [request("joined", { externalRef: "center:inbox:3868" })],
+    });
+    const owner = (source: ThreadListV2InboxSource) =>
+      build({ inboxes: [source] }).items.find((item) => item.thread.id === "owner-answered");
+    expect(owner(waiting)?.answered).toBeUndefined();
+    expect(owner(inbox({ decisionRequests: [] }))?.answered).toBe(true);
   });
 
   it("is today's list while the setting or the Working shelf is off", () => {

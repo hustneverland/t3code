@@ -24,6 +24,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import {
+  answersWithoutOpenDecisions,
   createInboxReturnTracker,
   hasUnseenThreadCompletion,
   isThreadNeedsAttention,
@@ -1725,7 +1726,7 @@ export function buildThreadListV2Items(input: {
   // Threads that stop until the user acts: lifted out of their sections into Waiting on you.
   const awaiting: EnvironmentThreadShell[] = [];
   const awaitingOwners: EnvironmentThreadShell[] = [];
-  const answered: EnvironmentThreadShell[] = [];
+  const unreadAnswers: EnvironmentThreadShell[] = [];
   const problems: ThreadListV2InboxReference[] = [];
   // Unread results that ask nothing of the user: they stay home and only carry the unread dot.
   const unread = new Set<EnvironmentThreadShell>();
@@ -1792,7 +1793,7 @@ export function buildThreadListV2Items(input: {
         awaitingOwners.push(thread);
         continue;
       }
-      if (ownerState === "answered") answered.push(thread);
+      if (ownerState === "answered") unreadAnswers.push(thread);
       if (
         unifiedInbox &&
         !snoozedOwner &&
@@ -1828,7 +1829,7 @@ export function buildThreadListV2Items(input: {
     const isWorkingFn = input.isWorking ?? isThreadWorking;
     const inboxState =
       unifiedInbox && !settledNow ? resolveInboxThreadState(thread, inboxOptions) : null;
-    if (inboxState === "answered") answered.push(thread);
+    if (inboxState === "answered") unreadAnswers.push(thread);
     if (inboxState === "problem") problems.push({ thread, missedCheckInAt: null });
     if (
       unifiedInbox &&
@@ -1873,6 +1874,7 @@ export function buildThreadListV2Items(input: {
     ownerReceipts.has(thread)
       ? { owner: true as const, ownerReceipt: ownerReceipts.get(thread) ?? null }
       : {};
+  const answered = answersWithoutOpenDecisions(unreadAnswers, input.inboxes ?? []);
   const answeredThreads = new Set(answered);
   const inboxItemFields = (thread: EnvironmentThreadShell) =>
     answeredThreads.has(thread)
