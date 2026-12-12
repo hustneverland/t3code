@@ -212,8 +212,16 @@ const WEEKDAY_INDEX = {
 /** A wake so far out it never comes; the thread stays snoozed until woken by hand. */
 export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
 
+// Quiet patrols used these two UTC instants for manual wake before the indefinite preset.
+// Other custom dates, including other times on the same day, still have a countdown.
+const legacyPatrolWakes = new Set([
+  Date.parse("2099-12-31T00:00:00.000Z"),
+  Date.parse("2099-12-31T23:59:59.000Z"),
+]);
+
 export function isIndefiniteSnooze(snoozedUntil: string): boolean {
-  return Date.parse(snoozedUntil) >= Date.parse(INDEFINITE_SNOOZE_UNTIL);
+  const wakeMs = Date.parse(snoozedUntil);
+  return wakeMs >= Date.parse(INDEFINITE_SNOOZE_UNTIL) || legacyPatrolWakes.has(wakeMs);
 }
 
 export interface SnoozePreset {

@@ -531,6 +531,15 @@ describe("pickSnoozePreset", () => {
 });
 
 describe("snoozeWakeLabel", () => {
+  it("recognizes both legacy patrol wake values without swallowing real deadlines", () => {
+    const clock = { now: "2026-12-12T06:51:00.000Z" };
+    expect(snoozeWakeLabel("2099-12-31T00:00:00.000Z", clock)).toBe("∞");
+    expect(snoozeWakeLabel("2099-12-31T23:59:59.000Z", clock)).toBe("∞");
+    expect(snoozeWakeLabel("2100-01-01T07:59:59+08:00", clock)).toBe("∞");
+    expect(snoozeWakeLabel("2099-12-31T12:00:00.000Z", clock)).not.toBe("∞");
+    expect(snoozeWakeLabel("2026-12-14T06:51:00.000Z", clock)).toBe("2d");
+  });
+
   it("reads a one-hour snooze as 1h on minute and live clocks", () => {
     const wake = "2026-04-10T13:00:30.000Z";
     expect(snoozeWakeLabel(wake, { now: NOW })).toBe("1h");
