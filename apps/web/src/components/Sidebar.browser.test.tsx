@@ -497,6 +497,70 @@ describe("owner shelf follow-ups", () => {
       ...overrides,
     });
 
+  it("mirrors running owners and pins in Working without duplicating search or moving their homes", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => removeLocalStorageItem("t3code:sidebar:working-expanded"));
+    const running = { remoteWorking: true, pinnedAt: "2026-06-01T12:00:00.000Z" };
+    const lead = fixture("lead", "【负责人·AI】Review lead", running);
+    const pin = fixture("pin", "Review pin", running);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    stack.defer(() => {
+      vi.mocked(readEnvironmentScope).mockReset();
+      vi.mocked(useEnvironmentScope).mockReset();
+    });
+    vi.mocked(useProjects).mockReturnValue([local]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([lead, pin]);
+    const tree = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(tree());
+    const rows = (shelf: string) => [
+      ...document.querySelectorAll<HTMLElement>(
+        `li[data-thread-item] [data-sidebar-parent="shelf:${shelf}"]`,
+      ),
+    ];
+    const homes = () => [...rows("owner"), ...rows("pinned")];
+    const originals = homes();
+    expect(originals).toHaveLength(2);
+    expect(rows("working")).toHaveLength(2);
+    const rowIds = [...originals, ...rows("working")].map((row) =>
+      row.getAttribute("data-sidebar-row"),
+    );
+    expect(new Set(rowIds).size).toBe(4);
+    expect(rows("working")[0]?.textContent).toContain("Review lead");
+    expect(rows("working")[0]?.textContent).not.toContain("【负责人");
+    for (const row of [rows("working")[0]!, rows("pinned")[0]!]) {
+      row.focus();
+      await userEvent.keyboard("{F2}");
+      const editor = screen.getByRole("textbox", { name: "Thread title" });
+      await expect.element(editor).toBeVisible();
+      expect(row.contains(editor.element())).toBe(true);
+      await userEvent.keyboard("{Escape}");
+    }
+    const toggle = screen.getByTestId("sidebar-working-shelf-toggle");
+    await toggle.click();
+    expect(rows("working")).toHaveLength(0);
+    expect(homes()).toEqual(originals);
+    await toggle.click();
+    expect(rows("working")).toHaveLength(2);
+    const search = screen.getByRole("combobox", { name: "Search threads" });
+    await search.fill("Review");
+    expect(document.querySelectorAll("#sidebar-thread-search-results [role=option]")).toHaveLength(
+      2,
+    );
+    await search.fill("");
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      { ...lead, remoteWorking: false },
+      { ...pin, remoteWorking: false },
+    ]);
+    await screen.rerender(tree());
+    expect(rows("working")).toHaveLength(0);
+    expect(homes()).toHaveLength(2);
+  });
+
   it("keeps settled owners out, names empty owners, shows idle, and counts only decisions", async () => {
     // The shelf counts owners waiting on the user only while the unified inbox is off; with it
     // on they list under Waiting on you instead.
@@ -713,7 +777,7 @@ describe("sidebar numbered jumps", () => {
   });
 });
 
-describe("owner shelf settle sweep", () => {
+describe.each(["owner", "working"])("owner shelf settle sweep from %s", (shelf) => {
   it("skips snoozed owners when sweeping Settle, and gives them Wake instead of Snooze and Settle", async () => {
     using stack = new DisposableStack();
     const web = project("web");
@@ -727,13 +791,22 @@ describe("owner shelf settle sweep", () => {
         latestUserMessageAt: at,
         ...extra,
       });
-    const first = ownerRow("owner-a", "【负责人】甲", "2026-06-01T12:00:00.000Z");
+    const first = ownerRow("owner-a", "【负责人】甲", "2026-06-01T12:00:00.000Z", {
+      remoteWorking: shelf === "working",
+    });
     const snoozed = ownerRow("owner-b", "【负责人】乙", "2026-06-01T11:00:00.000Z", {
       snoozedAt: "2026-06-01T09:00:00.000Z",
       snoozedUntil: "2099-01-01T09:00:00.000Z",
       pinnedAt: "2026-06-01T09:00:00.000Z",
     });
-    const last = ownerRow("owner-c", "【负责人】丙", "2026-06-01T10:00:00.000Z");
+    // A sweep over Working can include an owner and a pin whose home shelves are different.
+    const last =
+      shelf === "working"
+        ? ownerRow("pin-c", "丙", "2026-06-01T10:00:00.000Z", {
+            pinnedAt: "2026-06-01T09:00:00.000Z",
+            remoteWorking: true,
+          })
+        : ownerRow("owner-c", "【负责人】丙", "2026-06-01T10:00:00.000Z");
     const command = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
     vi.mocked(useProjects).mockReturnValue([web]);
     vi.mocked(useQuietThreadShells).mockReturnValue([first, snoozed, last]);
@@ -771,7 +844,7 @@ describe("owner shelf settle sweep", () => {
     );
     const rowOf = (thread: EnvironmentThreadShell) =>
       screen.container.querySelector<HTMLElement>(
-        `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}"]`,
+        `[data-sidebar-parent="shelf:${thread === snoozed ? "owner" : shelf}"][data-sidebar-row$="${scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}"]`,
       )!;
     await expect.element(page.elementLocator(rowOf(last))).toBeInTheDocument();
     const snoozedRow = page.elementLocator(rowOf(snoozed));

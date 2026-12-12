@@ -31,7 +31,6 @@ import {
   isThreadWorking,
   sortAttentionThreads,
   sortInboxThreadsByReturn,
-  sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   isOwnerThread,
@@ -55,6 +54,7 @@ import {
   inboxFailureAt,
   resolveInboxThreadState,
   resolveOwnerInboxThreadState,
+  workingShelfThreads,
   type WaitingInboxSource,
 } from "@t3tools/client-runtime/state/unified-inbox";
 import {
@@ -584,6 +584,8 @@ export interface ThreadListV2Item {
   readonly pinned: boolean;
   readonly wokeAt: string | null;
   readonly isLast: boolean;
+  /** A second occurrence in Working, with a separate recycler key and no manual ordering. */
+  readonly workingCopy?: boolean;
   /** On the owner shelf: the row drops the `【负责人…】` prefix and shows check-ins. */
   readonly owner?: boolean;
   /** The check-in the owner shelf sorted by, so the row's label matches its place. */
@@ -1244,12 +1246,12 @@ export function buildThreadListV2ListItems(input: {
         ? input.snoozeLabelNow
         : undefined;
     const move =
-      item.variant === "card"
+      item.variant === "card" && !item.workingCopy
         ? input.moveAvailability?.get(`${item.thread.environmentId}:${item.thread.id}`)
         : undefined;
     return {
       type: "v2-thread",
-      key: `v2-thread:${item.thread.environmentId}:${item.thread.id}`,
+      key: `${item.workingCopy ? "v2-working-copy" : "v2-thread"}:${item.thread.environmentId}:${item.thread.id}`,
       item,
       snoozeWakeLabelText,
       timeLabel: resolveThreadListV2ItemTimeLabel(item, snoozeWakeLabelText !== undefined, resolve),
@@ -1949,7 +1951,15 @@ export function buildThreadListV2Items(input: {
   const orderedActive = workingShelfEnabled
     ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
     : applyPendingThreadOrder(sortThreadsForListV2(active), "active", pending);
-  const orderedWorking = sortWorkingThreadsBySend(working);
+  const orderedWorking = workingShelfEnabled
+    ? workingShelfThreads({
+        working,
+        owners,
+        pinned,
+        isSnoozedOwner: (thread) => snoozedOwners.has(thread),
+        isWorking: input.isWorking ?? isThreadWorking,
+      })
+    : working;
   const orderedSnoozed = [...snoozed].sort(
     (left, right) =>
       parseTimestampMs(left.snoozedUntil ?? "") - parseTimestampMs(right.snoozedUntil ?? ""),
@@ -2035,7 +2045,9 @@ export function buildThreadListV2Items(input: {
       thread,
       variant: "card",
       snoozed: false,
-      pinned: false,
+      pinned: thread.pinnedAt != null,
+      workingCopy: thread.pinnedAt != null || ownerReceipts.has(thread),
+      ...ownerItemFields(thread),
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
     });

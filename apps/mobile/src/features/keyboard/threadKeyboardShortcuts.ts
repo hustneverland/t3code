@@ -20,8 +20,15 @@ export function threadJumpTarget(
 ) {
   let index = threadJumpIndex(command);
   if (index < 0) return null;
+  const seen = new Set<string>();
   for (const item of items) {
     if (item.type !== "v2-thread" && item.type !== "v2-pending") continue;
+    if (item.type === "v2-thread") {
+      const { environmentId, id } = item.item.thread;
+      const key = `${environmentId}:${id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
     if (index-- === 0) return item;
   }
   return null;

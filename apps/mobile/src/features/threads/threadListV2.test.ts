@@ -1886,7 +1886,7 @@ describe("Working section beta", () => {
   const ids = (layout: ReturnType<typeof buildThreadListV2Items>) =>
     layout.items.map((item) => item.thread.id);
 
-  it("surfaces attention threads above Working and Pinned, and folds unpinned working threads", () => {
+  it("counts pinned work while folding Working independently of Pinned", () => {
     const layout = build();
     expect(ids(layout)).toEqual([
       "asks-approval",
@@ -1897,7 +1897,7 @@ describe("Working section beta", () => {
     expect(layout.attentionCount).toBe(1);
     expect(layout.attentionVisibleCount).toBe(1);
     expect(layout.attentionShelfHeaderIndex).toBe(0);
-    expect(layout.workingCount).toBe(1);
+    expect(layout.workingCount).toBe(2);
     expect(layout.workingVisibleCount).toBe(0);
     expect(layout.workingShelfHeaderIndex).toBe(1);
 
@@ -1919,9 +1919,9 @@ describe("Working section beta", () => {
       expect(layout.attentionCount).toBe(before.attentionCount);
       expect(layout.workingCount).toBe(before.workingCount);
       expect(layout.items[0]?.thread.id).toBe("asks-approval");
-      expect(layout.items[1]?.thread.id).toBe("working");
-      expect(layout.items[2]?.thread.id).toBe("pinned-working");
-      expect(layout.items[2]?.thread.runtime?.status).toBe("running");
+      expect(ids(layout).slice(1, 4)).toEqual(["pinned-working", "working", "pinned-working"]);
+      expect(layout.items[1]).toMatchObject({ pinned: true, workingCopy: true });
+      expect(layout.items[3]?.thread.runtime?.status).toBe("running");
     }
   });
 
@@ -2365,7 +2365,7 @@ describe("Owner shelf", () => {
       snoozeLabelNow: NOW,
     });
 
-  it("lists owners once, below Needs attention and above Working, Pinned, and Recent", () => {
+  it("keeps owners above Working and includes the running owner in both shelves", () => {
     const layout = build();
     const list = tokens(layout).map((item) =>
       item.type === "v2-thread" ? item.item.thread.id : item.type,
@@ -2381,6 +2381,7 @@ describe("Owner shelf", () => {
       "owner-snoozed",
       "owner-pinned",
       "v2-working-shelf",
+      "owner-working",
       "plain-working",
       "v2-active-divider",
       "not-owner",
@@ -2390,6 +2391,49 @@ describe("Owner shelf", () => {
     expect(layout.ownerCount).toBe(6);
     expect(layout.ownerAwaitingCount).toBe(1);
     expect(layout.snoozedCount).toBe(0);
+  });
+
+  it("keeps independent row keys and one jump per thread across shelves and environments", () => {
+    const local = owner("same-id", "【负责人·AI】Review", { pinnedAt: NOW, runtime: running });
+    const remote = { ...local, title: "Review pin", environmentId: EnvironmentId.make("other") };
+    const input = { threads: [local, remote], unifiedInboxEnabled: true };
+    const layout = build(input);
+    expect(layout).toMatchObject({ ownerCount: 1, pinnedCount: 1, workingCount: 2 });
+    const rows = tokens(layout);
+    expect(rows.filter((row) => row.type === "v2-thread")).toHaveLength(4);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length);
+    expect(threadJumpTarget(rows, "thread.jump.1")).toMatchObject({ item: { thread: local } });
+    expect(threadJumpTarget(rows, "thread.jump.2")).toMatchObject({ item: { thread: remote } });
+    expect(threadJumpTarget(rows, "thread.jump.3")).toBeNull();
+    expect(build({ ...input, searchQuery: "Review" }).items).toHaveLength(2);
+    const collapsed = build({ ...input, ownerShelfExpanded: false, pinnedShelfExpanded: false });
+    expect(collapsed.items).toHaveLength(2);
+    expect(collapsed.items.every((row) => row.workingCopy && row.pinned)).toBe(true);
+    expect(collapsed.items.find((row) => row.thread === local)?.owner).toBe(true);
+  });
+
+  it("removes only the working copies on completion and gives waiting and snoozing priority", () => {
+    const pinned = owner("pin", "Pinned", { pinnedAt: NOW, runtime: running });
+    const lead = owner("lead", "【负责人】Review", { runtime: running });
+    const layoutFor = (threads: EnvironmentThreadShell[]) =>
+      build({ threads, unifiedInboxEnabled: true });
+    expect(layoutFor([pinned, lead]).workingCount).toBe(2);
+    const done = layoutFor([
+      { ...pinned, runtime: null },
+      { ...lead, runtime: null },
+    ]);
+    expect(done).toMatchObject({ workingCount: 0, pinnedCount: 1, ownerCount: 1 });
+    expect(done.items.map((item) => item.thread.id)).toEqual(["lead", "pin"]);
+    const waiting = layoutFor([
+      { ...pinned, hasPendingApprovals: true },
+      { ...lead, hasPendingUserInput: true },
+    ]);
+    expect(waiting.inbox?.waitingCount).toBe(2);
+    expect(waiting.items).toEqual([]);
+    const sleeping = layoutFor([
+      { ...lead, snoozedAt: NOW, snoozedUntil: "2026-06-03T10:00:00.000Z" },
+    ]);
+    expect(sleeping).toMatchObject({ ownerCount: 1, workingCount: 0 });
   });
 
   it("emits the header summary and resolved owner row text", () => {

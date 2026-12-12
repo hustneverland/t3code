@@ -14,6 +14,7 @@ import { resolveOwnerReceipt, type OwnerThreadInput } from "./ownerThreads.ts";
 import {
   hasUnseenThreadCompletion,
   isThreadWorking,
+  sortWorkingThreadsBySend,
   type ThreadAttentionInput,
 } from "./threadInbox.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
@@ -50,6 +51,26 @@ export function isThreadAwaitingUser(thread: ThreadAttentionInput): boolean {
     (thread.pendingGuestMessageCount ?? 0) > 0 ||
     (thread.interactionMode === "plan" && thread.hasActionableProposedPlan)
   );
+}
+
+/** Add owner and pinned rows only after their home shelves and waiting requests are resolved. */
+export function workingShelfThreads(input: {
+  readonly working: readonly EnvironmentThreadShell[];
+  readonly owners: readonly EnvironmentThreadShell[];
+  readonly pinned: readonly EnvironmentThreadShell[];
+  readonly isSnoozedOwner: (thread: EnvironmentThreadShell) => boolean;
+  readonly isWorking: (thread: EnvironmentThreadShell) => boolean;
+}): EnvironmentThreadShell[] {
+  const key = (thread: EnvironmentThreadShell) =>
+    threadKey({ environmentId: thread.environmentId, threadId: thread.id });
+  const byKey = new Map(input.working.map((thread) => [key(thread), thread]));
+  for (const thread of [...input.owners, ...input.pinned]) {
+    if (input.isSnoozedOwner(thread) || isThreadAwaitingUser(thread) || !input.isWorking(thread)) {
+      continue;
+    }
+    byKey.set(key(thread), thread);
+  }
+  return sortWorkingThreadsBySend([...byKey.values()]);
 }
 
 /** A later automatic turn must not move an earlier user failure to the top. */

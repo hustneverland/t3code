@@ -308,7 +308,10 @@ import {
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
 import { SidebarInboxEntryRow, SidebarWaitingHeader } from "./sidebar/SidebarInbox";
-import { supportsUnifiedInbox } from "@t3tools/client-runtime/state/unified-inbox";
+import {
+  supportsUnifiedInbox,
+  workingShelfThreads,
+} from "@t3tools/client-runtime/state/unified-inbox";
 import { splitSidebarInboxThreads } from "./sidebar/unifiedInbox.logic";
 import { useSidebarInbox } from "./sidebar/useSidebarInbox";
 
@@ -684,13 +687,17 @@ function useSidebarThreads(input: {
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
   ];
+  // Navigation and selection count a thread once, at its first visible occurrence.
+  const threadByKey = new Map(
+    orderedThreads.map((thread) => [threadShellKey(thread), thread] as const),
+  );
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
     [attentionThreads, "attention"],
     [ownerThreads, "owner"],
     [pinnedThreads, "pinned"],
     [activeThreads, "active"],
-    [workingThreads, "working"],
+    [partition.workingHomeThreads, "working"],
     [snoozedThreads, "snoozed"],
     [settledThreads, "settled"],
   ] as const) {
@@ -707,7 +714,7 @@ function useSidebarThreads(input: {
       ...ownerThreads,
       ...pinnedThreads,
       ...activeThreads,
-      ...workingThreads,
+      ...partition.workingHomeThreads,
       ...snoozedThreads,
       ...settledThreads,
     ],
@@ -752,8 +759,8 @@ function useSidebarThreads(input: {
     visibleOwnerThreads,
     visiblePinnedThreads,
     visibleActiveThreads,
-    orderedThreadKeys: orderedThreads.map(threadShellKey),
-    threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
+    orderedThreadKeys: [...threadByKey.keys()],
+    threadByKey,
     // Collapsed shelves leave rows out of threadByKey that drops still reorder.
     listedThreadByKey: new Map(threads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
@@ -932,7 +939,16 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
             preferredIds: optimisticDrop.order,
             getId: (thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
           }),
-    workingThreads: sortWorkingThreadsBySend(homes.working),
+    workingHomeThreads: homes.working,
+    workingThreads: workingShelfEnabled
+      ? workingShelfThreads({
+          working: homes.working,
+          owners: homes.owners,
+          pinned: homes.pinned,
+          isSnoozedOwner: (thread) => snoozedOwnerKeys.has(threadShellKey(thread)),
+          isWorking: inboxObservation.isWorking,
+        })
+      : homes.working,
     snoozedThreads: snoozed.toSorted(
       (left, right) =>
         firstValidTimestampMs(left.snoozedUntil ?? null) -
@@ -1267,7 +1283,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : allConnectedEnvironmentIds.filter((id) => id === sidebarEnvironmentId);
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
-  const [renamingThreadRef, setRenamingThreadRef] = useState<ScopedThreadRef | null>(null);
+  const [renamingThreadRef, setRenamingThreadRef] = useState<
+    (ScopedThreadRef & { readonly rowKey: string }) | null
+  >(null);
   const canOperateRenamingThread = useEnvironmentScope(
     renamingThreadRef?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -1831,12 +1849,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   // The ref write stops the compiler memoizing this, and every row receives it.
-  const startThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
-    if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
-    setRenamingThreadRef(threadRef);
-    setRenamingTitle(title);
-    renamingOriginalTitleRef.current = title;
-  });
+  const startThreadRename = useStableCallback(
+    (threadRef: ScopedThreadRef, title: string, rowKey: string) => {
+      if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
+      setRenamingThreadRef({ ...threadRef, rowKey });
+      setRenamingTitle(title);
+      renamingOriginalTitleRef.current = title;
+    },
+  );
   const cancelThreadRename = () => setRenamingThreadRef(null);
   const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
     const originalTitle = renamingOriginalTitleRef.current;
@@ -2116,7 +2136,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     onDrop: dropThreadContextDrag,
   };
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
-  const sectionByThreadKeyRef = useRef(sectionByThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
@@ -2124,65 +2143,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threadByKeyRef.current = threadByKey;
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
-    sectionByThreadKeyRef.current = sectionByThreadKey;
   });
-  const startActionSweep = useStableCallback(
-    (threadRef: ScopedThreadRef, action: SidebarSweepAction, event: PointerEvent) => {
-      const originKey = scopedThreadKey(threadRef);
-      const originSection = sectionByThreadKeyRef.current.get(originKey);
-      const canApply = (key: string) => {
-        const thread = threadByKeyRef.current.get(key);
-        // Owners share a shelf whether snoozed or not, so a sweep also checks the snooze:
-        // settling a snoozed owner would drop its check-in and pin.
-        const snoozed = snoozedThreadKeysRef.current.has(key);
-        return (
-          thread !== undefined &&
-          sectionByThreadKeyRef.current.get(key) === originSection &&
-          serverConfigs.has(thread.environmentId) &&
-          (action === "settle" ? !snoozed : action === "unsnooze" ? snoozed : true)
-        );
-      };
-      let targetKey: string | null = null;
-      let sweptKeys: string[] = [];
-      const sweepTo = (key: string | null) => {
-        if (key === null || key === targetKey) return;
-        targetKey = key;
-        sweptKeys = resolveSidebarSweepKeys(orderedThreadKeysRef.current, originKey, key, canApply);
-        setActionSweep({ action, keys: new Set(sweptKeys) });
-      };
-      dragSensorRef.current = new SidebarPointerSensor({
-        active: originKey,
-        event,
-        options: {
-          distance: SIDEBAR_DRAG_DISTANCE,
-          onAttach: () => {},
-          onFinish: () => {
-            dragSensorRef.current = null;
-            setActionSweep(null);
-          },
-        },
-        onPending: () => {},
-        onStart: () => sweepTo(originKey),
-        onMove: ({ y }) =>
-          sweepTo(threadListRef.current && sidebarThreadKeyAtY(threadListRef.current, y)),
-        onEnd: () => {
-          const keys = sweptKeys.filter(canApply);
-          if (action === "settle") {
-            settleThreads(keys);
-            return;
-          }
-          for (const key of keys) {
-            const ref = parseScopedThreadKey(key);
-            if (ref === null) continue;
-            if (action === "unsettle") attemptUnsettle(ref);
-            else attemptUnsnooze(ref);
-          }
-        },
-        onCancel: () => {},
-        onAbort: () => {},
-      });
-    },
-  );
   // Release during render when server state catches up so canonical order appears in the same frame.
   if (
     optimisticDrop !== null &&
@@ -2227,40 +2188,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     })();
   };
 
-  const handleThreadDragStart = (event: DragStartEvent) => {
-    const activeKey = String(event.active.id);
-    contextDragKeyRef.current = activeKey;
-    const activeSection = sectionByThreadKey.get(activeKey);
-    if (activeSection === undefined) return;
-    listMotionRef.current?.suspend();
-    const list = threadListRef.current;
-    const viewport = list?.closest('[data-slot="scroll-area-viewport"]');
-    dragScrollRef.current = viewport ? { viewport, top: viewport.scrollTop } : null;
-    const header = list?.querySelector<HTMLElement>('[data-testid="sidebar-pinned-header"]');
-    if (
-      list &&
-      header &&
-      activeSection !== "working" &&
-      activeSection !== "attention" &&
-      activeSection !== "owner"
-    ) {
-      const listRect = list.getBoundingClientRect();
-      const scale = list.offsetWidth > 0 ? listRect.width / list.offsetWidth : 1;
-      dragLabelOffsetRef.current =
-        header.getBoundingClientRect().top - listRect.top + SIDEBAR_DRAG_LABEL_HEIGHT * scale;
-    } else {
-      dragLabelOffsetRef.current = 0;
-    }
-    setDragState({
-      activeKey,
-      activeSection,
-      targetSection: activeSection,
-      contextDrag: false,
-      occurredAt: new Date().toISOString(),
-      activationY:
-        event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
-    });
-  };
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
   // Cards count too: the unified inbox can hold one while no thread is listed.
   const topEntryCount = inbox?.waiting.length ?? attentionThreads.length;
@@ -2271,6 +2198,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ): SidebarListItem[] =>
       list.map((thread) => {
         const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+        if (section === "working" && sectionByThreadKey.get(key) !== "working") {
+          return { kind: "thread", key: `working-copy:${key}`, threadKey: key, section };
+        }
         return { kind: "thread", key, section };
       });
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
@@ -2332,6 +2262,123 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Update the local list too; threadByKey already omits rows moved into collapsed shelves.
     sidebarListItems = sidebarListItemsFresh;
   }
+  const workingCopyByRowKey = new Map<string, string>();
+  const firstRowByThreadKey = new Map<string, string>();
+  for (const item of sidebarListItems) {
+    if (item.kind !== "thread") continue;
+    if (item.threadKey !== undefined) workingCopyByRowKey.set(item.key, item.threadKey);
+    const threadKey = item.threadKey ?? item.key;
+    if (!firstRowByThreadKey.has(threadKey)) firstRowByThreadKey.set(threadKey, item.key);
+  }
+  // Keep the editor where the user opened it, falling back home if the run ends mid-edit.
+  const renamingRowKey =
+    renamingThreadRef === null || renamingThreadKey === null
+      ? null
+      : sidebarListItems.some(
+            (item) => item.kind === "thread" && item.key === renamingThreadRef.rowKey,
+          )
+        ? renamingThreadRef.rowKey
+        : firstRowByThreadKey.get(renamingThreadKey);
+  const sectionForRow = useStableCallback((key: string) =>
+    workingCopyByRowKey.has(key) ? "working" : sectionByThreadKey.get(key),
+  );
+  const startActionSweep = useStableCallback(
+    (originKey: string, action: SidebarSweepAction, event: PointerEvent) => {
+      // A sweep follows physical rows, including copies. Only the final command uses thread ids.
+      const originSection = sectionForRow(originKey);
+      const sweepOrder = workingCopyByRowKey.size
+        ? sidebarListItems.flatMap((item) => (item.kind === "thread" ? [item.key] : []))
+        : orderedThreadKeysRef.current;
+      const threadKeyForRow = (key: string) => workingCopyByRowKey.get(key) ?? key;
+      const canApply = (rowKey: string) => {
+        const key = threadKeyForRow(rowKey);
+        const thread = threadByKeyRef.current.get(key);
+        // Owners share a shelf whether snoozed or not, so a sweep also checks the snooze:
+        // settling a snoozed owner would drop its check-in and pin.
+        const snoozed = snoozedThreadKeysRef.current.has(key);
+        return (
+          thread !== undefined &&
+          sectionForRow(rowKey) === originSection &&
+          serverConfigs.has(thread.environmentId) &&
+          (action === "settle" ? !snoozed : action === "unsnooze" ? snoozed : true)
+        );
+      };
+      let targetKey: string | null = null;
+      let sweptKeys: string[] = [];
+      const sweepTo = (key: string | null) => {
+        if (key === null || key === targetKey) return;
+        targetKey = key;
+        sweptKeys = resolveSidebarSweepKeys(sweepOrder, originKey, key, canApply);
+        setActionSweep({ action, keys: new Set(sweptKeys) });
+      };
+      dragSensorRef.current = new SidebarPointerSensor({
+        active: originKey,
+        event,
+        options: {
+          distance: SIDEBAR_DRAG_DISTANCE,
+          onAttach: () => {},
+          onFinish: () => {
+            dragSensorRef.current = null;
+            setActionSweep(null);
+          },
+        },
+        onPending: () => {},
+        onStart: () => sweepTo(originKey),
+        onMove: ({ y }) =>
+          sweepTo(threadListRef.current && sidebarThreadKeyAtY(threadListRef.current, y)),
+        onEnd: () => {
+          const keys = sweptKeys.filter(canApply).map(threadKeyForRow);
+          if (action === "settle") {
+            settleThreads(keys);
+            return;
+          }
+          for (const key of keys) {
+            const ref = parseScopedThreadKey(key);
+            if (ref === null) continue;
+            if (action === "unsettle") attemptUnsettle(ref);
+            else attemptUnsnooze(ref);
+          }
+        },
+        onCancel: () => {},
+        onAbort: () => {},
+      });
+    },
+  );
+  const handleThreadDragStart = (event: DragStartEvent) => {
+    const activeKey = String(event.active.id);
+    const copy = workingCopyByRowKey.get(activeKey);
+    contextDragKeyRef.current = copy ?? activeKey;
+    const activeSection = sectionForRow(activeKey);
+    if (activeSection === undefined) return;
+    listMotionRef.current?.suspend();
+    const list = threadListRef.current;
+    const viewport = list?.closest('[data-slot="scroll-area-viewport"]');
+    dragScrollRef.current = viewport ? { viewport, top: viewport.scrollTop } : null;
+    const header = list?.querySelector<HTMLElement>('[data-testid="sidebar-pinned-header"]');
+    if (
+      list &&
+      header &&
+      activeSection !== "working" &&
+      activeSection !== "attention" &&
+      activeSection !== "owner"
+    ) {
+      const listRect = list.getBoundingClientRect();
+      const scale = list.offsetWidth > 0 ? listRect.width / list.offsetWidth : 1;
+      dragLabelOffsetRef.current =
+        header.getBoundingClientRect().top - listRect.top + SIDEBAR_DRAG_LABEL_HEIGHT * scale;
+    } else {
+      dragLabelOffsetRef.current = 0;
+    }
+    setDragState({
+      activeKey,
+      activeSection,
+      targetSection: activeSection,
+      contextDrag: false,
+      occurredAt: new Date().toISOString(),
+      activationY:
+        event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
+    });
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged row leaves the list
   useEffect(() => {
     if (
@@ -2983,12 +3030,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadRef: ScopedThreadRef,
       position: { x: number; y: number },
       source: ContextMenuSource,
-      fromSearch = false,
+      rowKey?: string,
     ) => {
       void (async () => {
         const api = readLocalApi();
         if (!api) return;
         const threadKey = scopedThreadKey(threadRef);
+        const fromSearch = rowKey === undefined;
         const selectionState = useThreadSelectionStore.getState();
         // Search results are not selectable rows, so they always act on their own thread.
         if (
@@ -3197,7 +3245,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "rename":
-            startThreadRename(threadRef, thread.title);
+            if (rowKey !== undefined) startThreadRename(threadRef, thread.title, rowKey);
             return;
           case "share-guest":
             openGuestShareDialog(threadRef);
@@ -3308,10 +3356,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       })();
     },
-  );
-  const handleSearchResultContextMenu = useStableCallback(
-    (threadRef: ScopedThreadRef, position: { x: number; y: number }, source: ContextMenuSource) =>
-      handleThreadContextMenu(threadRef, position, source, true),
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
@@ -3763,7 +3807,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         searchMatchQuery={threadSearch.query}
                         onHighlight={() => setActiveSearchResultIndex(index)}
                         onSelect={() => selectThreadSearchResult(thread)}
-                        onContextMenu={handleSearchResultContextMenu}
+                        onContextMenu={handleThreadContextMenu}
                         onFileDropThreads={handleThreadFileDrop}
                       />
                     );
@@ -3864,14 +3908,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
                       section: SidebarSection,
+                      rowKey: string,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
+                      const firstRow = firstRowByThreadKey.get(threadKey) === rowKey;
                       const ownerRow =
                         section === "owner" ||
+                        (section === "working" && sectionByThreadKey.get(threadKey) === "owner") ||
                         (inbox !== null && section === "attention" && isOwnerThread(thread));
                       const isCard =
                         section === "attention" ||
@@ -3888,8 +3935,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           : "slim";
                       return (
                         <SortableThreadRow
-                          key={threadKey}
-                          sortableId={threadKey}
+                          key={rowKey}
+                          sortableId={rowKey}
                           contextDrag={isContextDrag}
                           sortableDisabled={
                             renamingThreadKey === threadKey ||
@@ -3927,14 +3974,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               )
                             : {})}
                           dropVerb={
-                            dragState?.activeKey === threadKey
+                            dragState?.activeKey === rowKey
                               ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
                               : null
                           }
                           dragOverPinned={
-                            dragState?.activeKey === threadKey && dragTargetSection === "pinned"
+                            dragState?.activeKey === rowKey && dragTargetSection === "pinned"
                           }
-                          sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
+                          sweepAction={actionSweep?.keys.has(rowKey) ? actionSweep.action : null}
                           snoozeWakeLabelText={
                             section === "snoozed" && thread.snoozedUntil != null
                               ? snoozeWakeLabel(
@@ -3946,10 +3993,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}
                           isActive={routeRowThreadKey === threadKey}
-                          revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
+                          revealRef={
+                            firstRow && routeRowThreadKey === threadKey
+                              ? revealActiveRow
+                              : undefined
+                          }
                           isRouteThread={routeThreadKey === threadKey}
                           readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
-                          jumpLabel={showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null}
+                          jumpLabel={
+                            firstRow && showJumpHints
+                              ? (jumpLabelByKey.get(threadKey) ?? null)
+                              : null
+                          }
                           environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
                           environmentMachine={
                             environmentMachineById.get(thread.environmentId) ?? "server"
@@ -3973,7 +4028,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onRenameTitleChange={setRenamingTitle}
                           onCommitRename={commitThreadRename}
                           onCancelRename={cancelThreadRename}
-                          isRenaming={renamingThreadKey === threadKey}
+                          isRenaming={renamingRowKey === rowKey}
                           renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
                           onContextMenu={handleThreadContextMenu}
                           onSettle={attemptSettleStable}
@@ -4012,7 +4067,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           item.section === "active"
                         )
                           continue;
-                        items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
+                        items.push(
+                          renderThreadRow(
+                            threadByKey.get(item.threadKey ?? item.key)!,
+                            item.section,
+                            item.key,
+                          ),
+                        );
                         continue;
                       }
                       if (
@@ -4036,7 +4097,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           for (const thread of folder.threads) {
-                            items.push(renderThreadRow(thread, "active", folderRow));
+                            items.push(
+                              renderThreadRow(thread, "active", threadShellKey(thread), folderRow),
+                            );
                           }
                           if (showMore || folder.canShowLess) {
                             items.push(
