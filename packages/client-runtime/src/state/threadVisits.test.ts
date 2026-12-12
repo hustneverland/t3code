@@ -25,7 +25,12 @@ function at(seconds: number) {
 }
 
 // claimThreadOpen dedupes per thread in module state, so each test opens its own thread.
-function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> | null) {
+function setup(
+  threadName: string,
+  initial: Omit<Shell, "environmentId" | "id"> | null,
+  // Whether the user can see the thread at first; omitted, the tracker gets no `viewingAtom`.
+  viewing?: boolean,
+) {
   vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
   const threadId = ThreadId.make(threadName);
   const ref = { environmentId, threadId };
@@ -39,6 +44,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   let pendingResult: Effect.Effect<void, string> | undefined;
   const attempts: Array<VisitThreadInput> = [];
   const sessionGenerationAtom = Atom.make(1);
+  const viewingAtom = Atom.make(viewing ?? true);
   const tracker = createThreadVisitTracker({
     threadShellAtom: () => shellAtom,
     sessionGenerationAtom: () => sessionGenerationAtom,
@@ -56,6 +62,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
         }),
     },
     markLocalVisit: (_ref, visitedAt) => localVisits.push(visitedAt),
+    ...(viewing === undefined ? {} : { viewingAtom }),
   });
   const registry = AtomRegistry.make();
   return {
@@ -69,6 +76,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
       return () => Deferred.doneUnsafe(deferred, Effect.fail("disconnected"));
     },
     reconnect: () => registry.set(sessionGenerationAtom, registry.get(sessionGenerationAtom) + 1),
+    setViewing: (value: boolean) => registry.set(viewingAtom, value),
     mount: () => registry.mount(tracker(ref)),
     setOnline: (value: boolean) => {
       online = value;
@@ -190,6 +198,55 @@ it("drops a pending visit when the thread is no longer viewed", () => {
   unmount();
   vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS);
   expect(t.visits).toHaveLength(1);
+});
+
+it("records nothing while the user cannot see the thread, then sends the open once they can", () => {
+  // The phone is locked with the thread on screen.
+  using t = setup(
+    "thread-hidden",
+    { updatedAt: at(10), lastVisitedAt: at(0), latestRun: null },
+    false,
+  );
+  t.mount();
+  // The answer lands while nobody is looking, and must stay unread.
+  t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
+  vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.attempts).toEqual([]);
+
+  t.setViewing(true);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20), opened: true }]);
+});
+
+it("records no local visit while the user cannot see a thread on a server without tracking", () => {
+  using t = setup("thread-hidden-local", { updatedAt: at(10), latestRun: null }, false);
+  t.mount();
+  t.update({ updatedAt: at(11) });
+  expect(t.localVisits).toEqual([]);
+
+  t.setViewing(true);
+  expect(t.localVisits).toEqual([at(11)]);
+  expect(t.attempts).toEqual([]);
+});
+
+it("drops a throttled visit when the user stops looking, and catches up without a new open", () => {
+  using t = setup(
+    "thread-paused",
+    { updatedAt: at(10), lastVisitedAt: at(0), latestRun: null },
+    true,
+  );
+  t.mount();
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+
+  // A streaming tick waits out the throttle; the app is backgrounded before it is sent.
+  vi.advanceTimersByTime(1_000);
+  t.update({ updatedAt: at(11) });
+  t.setViewing(false);
+  t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
+  vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.attempts).toHaveLength(1);
+
+  t.setViewing(true);
+  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
 });
 
 it("sends the open with the first visit when the shell arrives after the thread is shown", () => {

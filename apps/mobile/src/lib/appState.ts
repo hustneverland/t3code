@@ -1,3 +1,4 @@
+import { Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState } from "react-native";
 
@@ -23,6 +24,16 @@ export function subscribeAppActive(onActive: Listener): () => void {
 export function useAppActive(): boolean {
   return useSyncExternalStore(subscribeAppState, isAppActive);
 }
+
+/**
+ * Whether the user can see the app: false while it is in the background, locked, or behind the
+ * app switcher, a notification shade, or a call. For work that must not count as the user
+ * looking, such as reporting a thread visit.
+ */
+export const appActiveAtom = Atom.make((get) => {
+  get.addFinalizer(subscribeAppState(() => get.setSelf(isAppActive())));
+  return isAppActive();
+}).pipe(Atom.withLabel("mobile-app-active"));
 
 function isAppForeground(): boolean {
   return AppState.currentState !== "background";
