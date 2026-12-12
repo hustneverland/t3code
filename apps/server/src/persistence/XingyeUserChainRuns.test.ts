@@ -122,6 +122,152 @@ describe("user chain runs", () => {
     ),
   );
 
+  it.effect("repairs existing memberships on upgrade, including a scheduled user prompt", () =>
+    migrated(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const scheduled = yield* insertRun({
+          ordinal: 1,
+          prompt: { ...USER_PROMPT, scheduledTaskId: "daily" },
+        });
+        const wakeId = yield* insertRun({ ordinal: 2, prompt: wake("command") });
+        const asked = yield* insertRun({ ordinal: 3, prompt: USER_PROMPT });
+        yield* sql`DROP TABLE xingye_user_chain_runs`;
+        yield* sql`
+          CREATE TABLE xingye_user_chain_runs (
+            run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, asked_at TEXT NOT NULL,
+            origin TEXT NOT NULL, root_run_id TEXT NOT NULL, parent_run_id TEXT
+          )
+        `;
+        yield* sql`
+          INSERT INTO xingye_user_chain_runs VALUES
+            (${scheduled}, ${THREAD}, ${at(1)}, 'direct', ${scheduled}, NULL),
+            (${wakeId}, ${THREAD}, ${at(1)}, 'continuation', ${scheduled}, ${scheduled})
+        `;
+        assert.isTrue(yield* hasPendingXingyeSchema());
+        yield* runMigrations();
+        assert.isFalse(yield* hasPendingXingyeSchema());
+        assert.deepStrictEqual(
+          (yield* chainRows).map((row) => row.run_id),
+          [asked],
+        );
+        yield* insertMessage({
+          id: "steer",
+          runId: scheduled,
+          createdAt: at(4),
+          payload: USER_PROMPT,
+        });
+        yield* stamp(scheduled);
+        const repaired = yield* chainRows;
+        assert.deepStrictEqual(
+          repaired.map((row) => [row.run_id, row.asked_at]),
+          [
+            [scheduled, at(4)],
+            [wakeId, at(4)],
+            [asked, at(3)],
+          ],
+        );
+        yield* runMigrations();
+        assert.deepStrictEqual(yield* chainRows, repaired);
+      }),
+    ),
+  );
+
+  it.effect(
+    "repairs only changes made by a downgraded writer, then leaves automatic runs alone",
+    () =>
+      migrated(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const original = yield* insertRun({ ordinal: 1, prompt: USER_PROMPT });
+          yield* stamp(original);
+          // The old writer updates projections but knows nothing about the new membership rules.
+          yield* insertRun({ ordinal: 2, prompt: AGENT_PROMPT });
+          const added = yield* insertRun({ ordinal: 3, prompt: USER_PROMPT });
+          const resumed = yield* insertRun({ ordinal: 4, prompt: wake("command") });
+          yield* insertRun({ ordinal: 5, prompt: AGENT_PROMPT });
+          assert.isTrue(yield* hasPendingXingyeSchema());
+          assert.strictEqual(
+            (yield* sql`SELECT ordinal FROM xingye_user_chain_dirty`)[0]?.ordinal,
+            2,
+          );
+          yield* sql`
+            CREATE TRIGGER protect_unchanged BEFORE DELETE ON xingye_user_chain_runs
+            WHEN OLD.ordinal = 1 BEGIN SELECT RAISE(ABORT, 'replayed unchanged history'); END
+          `;
+          yield* runMigrations();
+          assert.deepStrictEqual(
+            (yield* chainRows).map((row) => row.run_id),
+            [original, added, resumed],
+          );
+          assert.isFalse(yield* hasPendingXingyeSchema());
+          const before = yield* sql`SELECT total_changes() AS writes`;
+          yield* runMigrations();
+          assert.deepStrictEqual(yield* sql`SELECT total_changes() AS writes`, before);
+          yield* sql`
+            UPDATE orchestration_v2_projection_messages SET run_id = NULL WHERE message_id = ${promptId(3)}
+          `;
+          yield* runMigrations();
+          assert.deepStrictEqual(
+            (yield* chainRows).map((row) => row.run_id),
+            [original],
+          );
+          assert.isFalse(yield* hasPendingXingyeSchema());
+        }),
+      ),
+  );
+
+  it.effect("uses the named task on a reused child, never a future assignment", () =>
+    migrated(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const first = yield* insertRun({ ordinal: 1, prompt: USER_PROMPT });
+        const other = yield* insertRun({ ordinal: 2, prompt: AGENT_PROMPT });
+        const named = yield* insertRun({
+          ordinal: 3,
+          prompt: wake("delegated_task", { taskIds: ["first"], childThreadId: "child" }),
+        });
+        yield* insertRun({ ordinal: 4, prompt: wake("subagent", { childThreadId: "child" }) });
+        const future = yield* insertRun({ ordinal: 5, prompt: USER_PROMPT });
+        for (const [task, parent, minute] of [
+          ["first", first, 1],
+          ["other", other, 2],
+          ["future", future, 5],
+        ] as const) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_subagents (
+              subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id, origin,
+              status, started_at, updated_at, payload_json
+            ) VALUES (
+              ${task}, ${THREAD}, ${parent}, 'node', 'codex', 'child', 'provider',
+              'completed', ${at(minute)}, ${at(minute)}, '{}'
+            )
+          `;
+        }
+        yield* stampUserChainRun(sql);
+        const incremental = yield* chainRows;
+        yield* backfillUserChainRuns(sql);
+        assert.deepStrictEqual(yield* chainRows, incremental);
+        assert.deepStrictEqual(
+          incremental.map((row) => [row.run_id, row.parent_run_id]),
+          [
+            [first, null],
+            [named, first],
+            [future, null],
+          ],
+        );
+        yield* sql`
+          UPDATE orchestration_v2_projection_subagents SET run_id = ${other} WHERE subagent_id = 'first'
+        `;
+        yield* stampUserChainRun(sql);
+        assert.deepStrictEqual(
+          (yield* chainRows).map((row) => row.run_id),
+          [first, future],
+        );
+      }),
+    ),
+  );
+
   it.effect("records the run the user wrote in and leaves an agent's run unrecorded", () =>
     migrated(
       Effect.gen(function* () {
@@ -287,9 +433,18 @@ describe("user chain runs", () => {
             prompt: { ...USER_PROMPT, text: "/compact", idleCompaction: "beforeCacheExpires" },
           });
           yield* insertRun({ ordinal: 3, status: "rolled_back", prompt: AGENT_PROMPT });
-          const closing = yield* insertRun({ ordinal: 4, prompt: wake("background_command") });
+          yield* insertRun({
+            ordinal: 4,
+            prompt: {
+              createdBy: "agent",
+              creationSource: "server",
+              text: "　/COMPACT ",
+              attachments: [],
+            },
+          });
+          const closing = yield* insertRun({ ordinal: 5, prompt: wake("background_command") });
           const sql = yield* SqlClient.SqlClient;
-          assert.strictEqual(yield* backfillUserChainRuns(sql), 4);
+          assert.strictEqual(yield* backfillUserChainRuns(sql), 5);
           assert.deepStrictEqual(
             (yield* chainRows).map((row) => [row.run_id, row.parent_run_id]),
             [
@@ -338,6 +493,13 @@ describe("user chain runs", () => {
           threadId: "thread-2",
           payload: { restartContinuationOfRunId: asked },
           prompt: { createdBy: "agent", creationSource: "server" },
+        });
+        yield* insertMessage({
+          id: "foreign-delivery",
+          threadId: "thread-2",
+          runId: foreign,
+          createdAt: at(3),
+          payload: { ...AGENT_PROMPT, delegatedCompletion: { parentRunId: resumed } },
         });
         for (const id of [asked, resumed, foreign]) yield* stamp(id);
         assert.deepStrictEqual(

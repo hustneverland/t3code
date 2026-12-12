@@ -4,7 +4,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import {
   backfillUserChainRuns,
   createUserChainRunsTable,
+  stampUserChainRun,
+  USER_CHAIN_DIRTY_TABLE,
   USER_CHAIN_RUNS_TABLE,
+  USER_CHAIN_VERSION_INDEX,
 } from "./XingyeUserChainRuns.ts";
 
 const DECISION_REQUESTS_TABLE = "xingye_decision_requests";
@@ -14,7 +17,7 @@ const DECISION_REQUESTS_TABLE = "xingye_decision_requests";
  * the highest recorded one, so a fork-only id would collide with the next upstream migration and
  * the database would refuse to open. Each table is created once, by name, after the migrations.
  */
-const XINGYE_TABLES = [USER_CHAIN_RUNS_TABLE, DECISION_REQUESTS_TABLE] as const;
+const CHAIN_OBJECTS = [USER_CHAIN_RUNS_TABLE, USER_CHAIN_DIRTY_TABLE, USER_CHAIN_VERSION_INDEX];
 
 const createDecisionRequestsTable = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   yield* sql`
@@ -42,34 +45,39 @@ const createDecisionRequestsTable = Effect.fnUntraced(function* (sql: SqlClient.
   `;
 });
 
-const presentTables = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+const pendingChanges = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const rows = yield* sql<{ readonly name: string }>`
-    SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'xingye_%'
+    SELECT name FROM sqlite_schema WHERE type IN ('table', 'index') AND name LIKE 'xingye_%'
   `;
-  return new Set(rows.map((row) => row.name));
+  const present = new Set(rows.map((row) => row.name));
+  const rebuild = CHAIN_OBJECTS.some((name) => !present.has(name));
+  const decisions = !present.has(DECISION_REQUESTS_TABLE);
+  if (rebuild || decisions) return { rebuild, decisions };
+  const pending = yield* sql`SELECT 1 FROM xingye_user_chain_dirty LIMIT 1`;
+  return pending.length > 0 ? { rebuild, decisions } : null;
 });
 
-/** Whether a table is still to be created, which changes the schema a running server uses. */
+/** The CLI must hold the database ownership lock before a repair as well as a schema change. */
 export const hasPendingXingyeSchema = Effect.fn("hasPendingXingyeSchema")(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const present = yield* presentTables(sql);
-  return XINGYE_TABLES.some((table) => !present.has(table));
+  return (yield* pendingChanges(yield* SqlClient.SqlClient)) !== null;
 });
 
 export const ensureXingyeSchema = Effect.fn("ensureXingyeSchema")(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const present = yield* presentTables(sql);
-  if (XINGYE_TABLES.every((table) => present.has(table))) return;
+  const pending = yield* pendingChanges(sql);
+  if (!pending) return;
   yield* sql.withTransaction(
     Effect.gen(function* () {
-      if (!present.has(USER_CHAIN_RUNS_TABLE)) {
+      if (pending.rebuild) {
         yield* createUserChainRunsTable(sql);
         const runs = yield* backfillUserChainRuns(sql);
         yield* Effect.log("Recorded which existing runs belong to the user's own work").pipe(
           Effect.annotateLogs({ runs }),
         );
+      } else {
+        yield* stampUserChainRun(sql);
       }
-      if (!present.has(DECISION_REQUESTS_TABLE)) yield* createDecisionRequestsTable(sql);
+      if (pending.decisions) yield* createDecisionRequestsTable(sql);
     }),
   );
 });

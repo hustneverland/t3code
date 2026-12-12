@@ -2,7 +2,11 @@ import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwarene
 import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
-import { stampUserChainRun, USER_CHAIN_RUNS_TABLE } from "../persistence/XingyeUserChainRuns.ts";
+import {
+  idleCompactionMessageSql,
+  stampUserChainRun,
+  USER_CHAIN_VERSION_INDEX,
+} from "../persistence/XingyeUserChainRuns.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -58,7 +62,6 @@ import type {
   RunAttemptId,
 } from "@t3tools/contracts";
 import {
-  IDLE_COMPACTION_TEXT,
   idleCompactionOf,
   isQueuedProviderThreadPlaceholder,
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
@@ -1321,6 +1324,8 @@ type ShellThreadRow = {
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly user_chain_completed_at: string | null;
+  readonly user_chain_failed_at: string | null;
+  readonly blocking_run_in_user_chain: number | null;
   readonly latest_run_in_user_chain: number | null;
   readonly has_actionable_proposed_plan: number;
 };
@@ -1948,7 +1953,9 @@ export function threadShellFromProjection(
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
     );
   const latestUserAuthoredMessageAt =
-    userMessages.find((message) => message.createdBy === "user")?.updatedAt ?? null;
+    userMessages.find(
+      (message) => message.createdBy === "user" && message.scheduledTaskId === undefined,
+    )?.updatedAt ?? null;
   const latestCompletedRunRequestedAt =
     runs
       .filter((run) => run.status === "completed")
@@ -2199,6 +2206,7 @@ type ShellThreadState = {
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
   /** Undefined while the database has no record of which runs are the user's own. */
   readonly userChainCompletedAt: DateTime.Utc | null | undefined;
+  readonly userChainFailedAt: DateTime.Utc | null | undefined;
   readonly latestRunInUserChain: boolean | undefined;
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
@@ -2385,6 +2393,9 @@ function shellFromState(input: {
     ...(input.state.userChainCompletedAt === undefined
       ? {}
       : { userChainCompletedAt: input.state.userChainCompletedAt }),
+    ...(input.state.userChainFailedAt === undefined
+      ? {}
+      : { userChainFailedAt: input.state.userChainFailedAt }),
     ...(input.state.latestRunInUserChain === undefined
       ? {}
       : { latestRunInUserChain: input.state.latestRunInUserChain }),
@@ -2450,7 +2461,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // The fork's table is created after the numbered migrations; a database stopped part way
     // through them has none, and its shells then report no user-chain facts.
     const userChainRunsReady = yield* sql`
-      SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ${USER_CHAIN_RUNS_TABLE}
+      SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ${USER_CHAIN_VERSION_INDEX}
     `.pipe(
       Effect.map((rows) => rows.length > 0),
       Effect.orElseSucceed(() => false),
@@ -2755,7 +2766,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ),
                 )}
             `;
-              if (userChainRunsReady) yield* stampUserChainRun(sql, event.payload.id);
+              if (userChainRunsReady) yield* stampUserChainRun(sql);
               break;
             }
             case "run.background-work-cancelled": {
@@ -2951,6 +2962,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ELSE excluded.payload_json
                 END
             `;
+              if (userChainRunsReady) yield* stampUserChainRun(sql);
               break;
             }
             case "provider-session.attached":
@@ -3242,13 +3254,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = excluded.payload_json,
                 search_text = excluded.search_text
             `;
-              // A run's prompt lands after its run row, and a follow-up lands while it works.
               if (
                 userChainRunsReady &&
-                event.payload.role === "user" &&
-                event.payload.runId !== null
+                (event.payload.role === "user" || !event.payload.streaming)
               ) {
-                yield* stampUserChainRun(sql, event.payload.runId);
+                yield* stampUserChainRun(sql);
               }
               break;
             }
@@ -8740,25 +8750,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         );
 
-    // Mirror idleCompactionOf, including JavaScript trim whitespace.
-    const isIdleCompactionMessage = (alias: string) => {
-      const payload = sql.literal(`${alias}.payload_json`);
-      return sql`(
-        ${sql.literal(`${alias}.role`)} = 'user'
-        AND lower(trim(json_extract(${payload}, '$.text'),
-          char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195,
-            8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)
-        )) = ${IDLE_COMPACTION_TEXT}
-        AND coalesce(json_array_length(${payload}, '$.attachments'), 0) = 0
-        AND (
-          json_extract(${payload}, '$.idleCompaction') IS NOT NULL
-          OR (
-            json_extract(${payload}, '$.createdBy') = 'agent'
-            AND json_extract(${payload}, '$.creationSource') = 'server'
-          )
-        )
-      )`;
-    };
+    const isIdleCompactionMessage = (alias: string) => idleCompactionMessageSql(sql, alias);
     // Mirrors isSilentRunForShell.
     const isSilentShellRun = (alias: string) => {
       const run = sql.literal(alias);
@@ -8825,19 +8817,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
-    // docs/unified-inbox.md: the newest completion among the runs of the user's own chain, and
-    // whether the presented run is one of them.
+    // Resolve the outcome independently of the presented run. An unrelated wake can run
+    // after a failure, and a usage limit can replace a queued run in the presentation.
+    const userChainJoin = userChainRunsReady
+      ? sql`LEFT JOIN orchestration_v2_projection_runs outcome ON outcome.run_id = (
+          SELECT chain.run_id FROM xingye_user_chain_runs chain
+          WHERE chain.thread_id = t.thread_id AND chain.terminal_at IS NOT NULL
+          ORDER BY chain.terminal_at DESC, chain.ordinal DESC LIMIT 1
+        )`
+      : sql``;
     const userChainShellColumns = userChainRunsReady
-      ? sql`(
-          SELECT MAX(chain_run.completed_at)
-          FROM xingye_user_chain_runs chain
-          JOIN orchestration_v2_projection_runs chain_run ON chain_run.run_id = chain.run_id
-          WHERE chain.thread_id = t.thread_id AND chain_run.status = 'completed'
-        ) AS user_chain_completed_at,
+      ? sql`
+        CASE WHEN outcome.status = 'completed' THEN outcome.completed_at END AS user_chain_completed_at,
+        CASE WHEN outcome.status = 'failed'
+          THEN coalesce(outcome.completed_at, json_extract(outcome.payload_json, '$.startedAt'), outcome.requested_at)
+        END AS user_chain_failed_at,
         EXISTS (
           SELECT 1 FROM xingye_user_chain_runs chain WHERE chain.run_id = presented.run_id
-        ) AS latest_run_in_user_chain`
-      : sql`NULL AS user_chain_completed_at, NULL AS latest_run_in_user_chain`;
+        ) AS latest_run_in_user_chain,
+        EXISTS (
+          SELECT 1 FROM xingye_user_chain_runs chain WHERE chain.run_id = blocked.run_id
+        ) AS blocking_run_in_user_chain`
+      : sql`NULL AS user_chain_completed_at, NULL AS user_chain_failed_at,
+          NULL AS latest_run_in_user_chain, NULL AS blocking_run_in_user_chain`;
 
     const selectShellThreadRows = (
       threadId?: ThreadId,
@@ -9008,6 +9010,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE message.thread_id = t.thread_id
                   AND message.role = 'user'
                   AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                  AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
                   AND NOT ${isIdleCompactionMessage("message")}
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
@@ -9047,6 +9050,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 candidate.ordinal DESC, candidate.run_id DESC
               LIMIT 1
             ) AND blocked.status = 'failed'
+            ${userChainJoin}
             WHERE ${includeDeleted ? sql`1 = 1` : sql`t.deleted_at IS NULL`}${
               listedOnly
                 ? sql` AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
@@ -9434,6 +9438,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     SELECT 1 FROM orchestration_v2_projection_messages message
                     WHERE message.thread_id = t.thread_id AND message.role = 'user'
                       AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                      AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
                       AND NOT ${isIdleCompactionMessage("message")}
                       AND message.updated_at > COALESCE(
                         json_extract(link.payload_json, '$.startedAt'), link.updated_at
@@ -9713,6 +9718,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : DateTime.makeUnsafe(row.latest_run_completed_at);
         let latestRunStopRequested = row.latest_run_stop_requested === 1;
         let latestRunBackgroundWake = row.latest_run_background_wake === 1;
+        let latestRunInUserChain = row.latest_run_in_user_chain;
         if (row.blocking_run_id !== null && row.blocking_failure_payload_json !== null) {
           const blockingFailure = yield* decodeTurnItemPayload(
             row.blocking_failure_payload_json,
@@ -9727,6 +9733,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             latestRunId = RunId.make(row.blocking_run_id);
             latestRunStopRequested = row.blocking_run_stop_requested === 1;
             latestRunBackgroundWake = row.blocking_run_background_wake === 1;
+            latestRunInUserChain = row.blocking_run_in_user_chain;
             latestRunStatus = "failed";
             latestRunRequestedAt =
               row.blocking_run_requested_at === null
@@ -9802,9 +9809,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : row.user_chain_completed_at === null
               ? null
               : DateTime.makeUnsafe(row.user_chain_completed_at),
-          latestRunInUserChain: !userChainRunsReady
+          userChainFailedAt: !userChainRunsReady
             ? undefined
-            : row.latest_run_in_user_chain === 1,
+            : row.user_chain_failed_at === null
+              ? null
+              : DateTime.makeUnsafe(row.user_chain_failed_at),
+          latestRunInUserChain: !userChainRunsReady ? undefined : latestRunInUserChain === 1,
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           pendingBackgroundTasks,
           providerInstanceHistory: providerInstanceHistoryForShell({

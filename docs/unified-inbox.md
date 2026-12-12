@@ -4,9 +4,9 @@
 
 本机库是 `~/.t3/userdata/statev2.sqlite`。外部程序只读打开（`readOnly` + `PRAGMA query_only=ON`），不要写。
 
-## 这两张表不走编号迁移
+## 分支表的升级方式
 
-`xingye_decision_requests` 和 `xingye_user_chain_runs` 是这条分支自己的表，名字带 `xingye_` 前缀。它们不在 `Migrations.ts` 的编号清单里：迁移器会跳过"小于等于已记录最大编号"的所有迁移，分支自占一个编号会在下次合并上游时撞号，库就起不来。所以建表放在每次启动迁移之后的一步幂等操作里（`CREATE TABLE IF NOT EXISTS`，见 `apps/server/src/persistence/XingyeSchema.ts`）。
+这条分支用 `xingye_decision_requests` 存举手，`xingye_user_chain_runs` 存归属，`xingye_user_chain_dirty` 记录需要重算的会话和起始轮次。它们不在 `Migrations.ts` 的编号清单里：迁移器会跳过"小于等于已记录最大编号"的所有迁移，分支自占一个编号会在下次合并上游时撞号，库就起不来。所以建表放在每次启动迁移之后的一步幂等操作里（`CREATE TABLE IF NOT EXISTS`，见 `apps/server/src/persistence/XingyeSchema.ts`）。
 
 读之前先确认表在：
 
@@ -25,7 +25,7 @@ SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'xingye_decision_req
 | 列                       | 类型      | 说明                                                                                                                   |
 | ------------------------ | --------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `id`                     | TEXT 主键 | `dr-` 加一个 UUID。撤回时用它。                                                                                        |
-| `thread_id`              | TEXT 非空 | 卡片挂在哪个会话上。子代理发起的，挂到它最上层的那个列表里看得见的会话。                                               |
+| `thread_id`              | TEXT 非空 | 卡片挂在哪个会话上。子代理发起的，挂到最近的可见上级会话。可见的分叉会话自己接收举手。                                 |
 | `raised_by_thread_id`    | TEXT 非空 | 实际发起的会话。不是子代理时等于 `thread_id`。                                                                         |
 | `title`                  | TEXT 非空 | 要定什么。                                                                                                             |
 | `reason`                 | TEXT 非空 | 为什么只能本人定。                                                                                                     |
@@ -57,7 +57,7 @@ SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'xingye_decision_req
 | ----------------- | ----------------------------------------------------------------------------------------- |
 | `accepted`        | 本人点了卡片上的"按建议办"。只解决这一条。                                                |
 | `replied`         | 本人在卡片上"回一句"。只解决这一条。                                                      |
-| `user_message`    | 本人在 `thread_id` 那个会话里发了任何消息。解决该会话里在这条消息之前举的全部未解决请求。 |
+| `user_message`    | 本人在 `thread_id` 那个会话里发了普通消息。解决该会话里在这条消息之前举的全部未解决请求。 |
 | `withdrawn`       | 发起方撤回。                                                                              |
 | `thread_archived` | 会话被归档。                                                                              |
 | `thread_settled`  | 会话被结束。                                                                              |
@@ -78,6 +78,8 @@ ORDER BY d.created_at;
 归档和删除的连表条件是保险：服务端收到归档事件后会马上写 `resolved_at`，中间差的那几毫秒里按会话状态过滤。
 
 解决只前进不回退：`resolved_at` 一旦写上就不会再清空。会话取消归档不会让旧举手复活，要再问就重新举手。
+
+定时消息即使带有 `createdBy = user`，只要有 `scheduledTaskId` 就不能解决举手。自动压缩消息也不算回复。服务端实时处理和重启补查都按这个规则。
 
 卡片按钮是往会话里发一句本人的话，消息编号有固定前缀，服务端靠它知道解决的是哪一条：`decision-accept:<id>:<随机串>` 记成 `accepted`，`decision-reply:<id>:<随机串>` 记成 `replied`。其他本人消息一律按 `user_message` 解决该会话里 `created_at` 不晚于这条消息的全部未解决请求；本人在举手之前就排着队的消息不算回答。带这两种前缀的消息只解决它点名的那一条，点名的那条已经解决了也不会顺带解决别的。
 
@@ -130,28 +132,27 @@ t3 thread withdraw-decision dr-0b6f...
 | `origin`        | TEXT 非空 | `direct`：本人在这一轮里发了消息（发起，或在自动轮里中途追问）。`continuation`：从本人那一轮续跑来的。 |
 | `root_run_id`   | TEXT 非空 | 本人发消息的那一轮。`direct` 时等于 `run_id`。                                                         |
 | `parent_run_id` | TEXT 可空 | `continuation` 时是它直接接的上一轮；`direct` 时是 NULL。                                              |
+| `ordinal`       | INTEGER   | 这一轮在会话里的顺序。                                                                                 |
+| `terminal_at`   | TEXT 可空 | 用来比较执行结果的时间。尚未结束、回退、排队时就被取消的轮为空。                                       |
 
-### T 怎么算
+### 怎么取最新结果和完成时间 T
 
-T 是这个会话里**属于本人这串事、并且正常跑完的轮**里最晚的完成时间：
+每个会话只取本人参与的轮里最后一个有效结果。先比结束时间，同一毫秒结束时再比轮次。服务端把成功时间放进 `userChainCompletedAt`，失败时间放进 `userChainFailedAt`。两者最多只有一个有值。另一个字段 `latestRunInUserChain` 始终说明界面当前展示的那一轮是否属于本人。遇到额度耗尽挡住队列时，它跟随挡住队列的失败轮。
+
+新版表可以按下面的查询取结果。旧表缺少 `terminal_at` 和 `ordinal` 时，先按 `run_id` 连轮次表，用下方规则取时间和顺序。
 
 ```sql
-SELECT MAX(r.completed_at) AS user_chain_completed_at
+SELECT r.status, u.terminal_at, u.run_id
 FROM xingye_user_chain_runs u
 JOIN orchestration_v2_projection_runs r ON r.run_id = u.run_id
-WHERE u.thread_id = :thread_id
-  AND r.status = 'completed';
+WHERE u.thread_id = :thread_id AND u.terminal_at IS NOT NULL
+ORDER BY u.terminal_at DESC, u.ordinal DESC
+LIMIT 1;
 ```
 
-查不到行，T 就是空，这个会话没有"答完了"。
-
-三点说明：
-
-- 只算 `status = 'completed'`。跑挂（`failed`）走"出问题"，本人按了停（`interrupted`、`cancelled`）和回退掉的轮（`rolled_back`）不算答完。
-- T 取的是轮的完成时间，不是"后台任务结束的时刻"。本人问的事转给子代理或后台后，它们干完会叫醒会话再跑一轮收尾，收尾轮也在这张表里，T 自然后移到收尾轮的完成时间。后台任务悄悄结束、没有再跑一轮的，没有新内容，T 不动。
-- AI 另起的一串跑完不改 T。所以本人的回答还没看、后面又来了一轮自动任务，T 仍然指着那次回答，不会被挤掉。
-
-服务端把同一个值放进会话摘要的 `userChainCompletedAt` 字段推给网页和手机，同时给一个 `latestRunInUserChain`（最近执行的那一轮是否属于本人这串事，"出问题"靠它只收本人发起的跑挂）。这两个字段不落库，外部程序按上面的 SQL 算。
+- 成功（`completed`）时，T 取 `completed_at`。委托或后台工作回传后又跑了一轮，T 随收尾轮更新。后台工作静默结束时，T 保留原值。
+- 失败（`failed`）时，T 为空。失败时间取 `completed_at`，旧记录缺失时依次用 `$.startedAt`、`requested_at`。访问时间达到失败时间就清掉“出问题”。后面无关的自动轮不会挤掉这次失败，也不会把更早的成功重新算成“答完了”。
+- 中断（`interrupted`）或开始执行后取消（`cancelled` 且 `$.startedAt` 有值）按和失败相同的时间规则排序，清掉旧结果，成功时间和失败时间都为空。排队时就取消和已回退的轮不参与排序。
 
 ### "答完了"的判定
 
@@ -169,17 +170,14 @@ WHERE u.thread_id = :thread_id
 
 服务端在写入投影的同一个事务里判定并落表，规则按顺序：
 
-1. **本人在这一轮里发了消息**：`orchestration_v2_projection_messages` 里有 `run_id` 等于这一轮、`role = 'user'`、`payload_json` 的 `$.createdBy = 'user'` 的消息。写 `origin = 'direct'`，`asked_at` 取这些消息里最晚的 `created_at`。网页、手机发的消息，以及本人回答提问、批准时附的话，都是 `createdBy = 'user'`。其他会话的 AI 发来的、定时任务发的、命令行发的，都是 `createdBy = 'agent'`，不算。有一个例外：`$.idleCompaction` 不为空的消息是本人回来时系统替本人发的 `/compact`，虽然 `createdBy = 'user'`，也不算。
-2. 否则找它接的上一轮，上一轮在这张表里就继承（`origin = 'continuation'`，`asked_at` 和 `root_run_id` 照抄上一轮）。上一轮按下面的顺序找，找到第一个就停：
-   1. 这一轮自己的 `payload_json` 里的 `$.restartContinuationOfRunId`、`$.usageLimitContinuationOfRunId`、`$.manualContinuationOfRunId`（重启、额度恢复、手动继续后接着跑）。
-   2. 触发消息（`$.userMessageId` 指向的那条消息）的 `$.delegatedCompletion.parentRunId`（委托出去的任务交回结果）。
-   3. 触发消息的 `$.notification.source.childThreadId` 有值：在 `orchestration_v2_projection_subagents` 里找 `thread_id` 是本会话、`child_thread_id` 是它、`run_id` 不为空的最新一行（按 `started_at`），取它的 `run_id`（子代理干完叫醒上级）。
-   4. 触发消息的 `$.notification.source.kind` 是 `command`、`background_command`、`background_task`、`monitor` 之一：取同一会话里 `ordinal` 更小、状态不是 `queued` 和 `rolled_back`、`provider_thread_id` 相同的最近一轮（后台命令或监视器叫醒；这类叫醒不带来源编号，只能接紧挨着的上一轮；找上一轮时跳过触发消息带 `$.idleCompaction` 的压缩轮）。
-3. 以上都不成立，这一轮是 AI 自己另起的，不写行。它不继承这个会话里更早的本人提问。
+1. **本人直接参与优先**。查看这一轮在本会话内的全部 `role = 'user'` 消息。只要有一条 `$.createdBy = 'user'` 且 `$.scheduledTaskId` 和 `$.idleCompaction` 都为空，就记为 `direct`。`asked_at` 取这些消息里最晚的 `created_at`。定时任务或自动任务发起后，本人中途追问也算。会话摘要里的 `latestUserAuthoredMessageAt` 也排除定时消息。
+2. **有据可查的续跑**。只继承同一会话里更早的轮。先查当前轮的 `restartContinuationOfRunId`、`usageLimitContinuationOfRunId`、`manualContinuationOfRunId`。再检查这一轮全部用户角色消息里的 `delegatedCompletion.parentRunId`，取最近一次能追溯到本人的回传。中途插入的回传和首条消息同样有效。
+3. **子代理叫醒**。触发消息 `notification.source.taskIds` 有值时，按任务号匹配 `orchestration_v2_projection_subagents.subagent_id`。只有 `childThreadId` 时，按子会话找叫醒前最近一次派活的轮。任务必须属于本会话、轮次早于叫醒轮，开始时间不能晚于叫醒消息。先确定派活轮，再查它是否属于本人。
+4. **没有父轮编号的后台叫醒**。`command`、`background_command`、普通 `background_task` 和 `monitor` 只看紧邻的上一轮，跳过排队、回退和自动压缩。旧版由服务端以 `agent` 身份发出的无附件 `/compact` 也按自动压缩处理。上一轮的 `provider_thread_id` 须与当前轮相同且有值。
 
-一轮先被判成 AI 另起、之后本人中途追问的，追问那条消息落库时会补写成 `direct`。已经是 `continuation` 的轮里本人又追问，改成 `direct`，`asked_at` 更新成追问时间。
+续跑写 `origin = 'continuation'`，沿用上轮的 `root_run_id` 和 `asked_at`。本人没有直接参与、也找不到有效来源时，这一轮在归属表中没有记录。
 
-历史数据在第一次建表时按同样的规则回填一遍。
+首次升级时，服务端在同一事务内重建已有归属并创建版本索引 `xingye_user_chain_runs_terminal_v2_idx`。此后 SQLite 触发器按会话记录最早变化的轮。消息改绑或解除绑定会同时影响原轮、新轮和后续继承。新版在投影事务内重算，回滚到旧版期间积累的变动在再次升级时补齐。没有变动时启动只检查版本和待处理记录。
 
 ## 3. 会话是否停下了
 
