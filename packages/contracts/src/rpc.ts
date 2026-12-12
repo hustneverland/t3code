@@ -473,6 +473,11 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  UnifiedInboxError,
+  UnifiedInboxSnapshot,
+  UnifiedInboxSubscribeInput,
+} from "./unifiedInbox.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -674,6 +679,7 @@ export const WS_METHODS = {
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
+  unifiedInboxSubscribe: "unifiedInbox.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2518,6 +2524,13 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
   stream: true,
 });
 
+const WsUnifiedInboxSubscribeRpc = Rpc.make(WS_METHODS.unifiedInboxSubscribe, {
+  payload: UnifiedInboxSubscribeInput,
+  success: UnifiedInboxSnapshot,
+  error: Schema.Union([UnifiedInboxError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
   payload: ScheduledTaskUpsertInput,
   success: ScheduledTaskMutationResult,
@@ -2703,6 +2716,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
   WsScheduledTasksSubscribeRpc,
+  WsUnifiedInboxSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
