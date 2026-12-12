@@ -41,7 +41,7 @@ export const DECISION_REQUEST_MAX_OPTIONS = 3;
 /** A decision an agent asks the user to make without stopping its work. Open ones only. */
 export const DecisionRequest = Schema.Struct({
   id: DecisionRequestId,
-  /** The listed thread the request shows under; a subagent's request shows under its root. */
+  /** The listed thread the request shows under, following hidden children to their visible parent. */
   threadId: ThreadId,
   raisedByThreadId: ThreadId,
   title: Schema.String,
@@ -91,6 +91,14 @@ export function parseDecisionCardMessageId(
 /** The reference a decision request carries when the duty center tracks the same decision. */
 export function centerInboxRef(inboxId: number): string {
   return `center:inbox:${inboxId}`;
+}
+
+/** A linked request stays read-only even if the center's pending page no longer lists it. */
+export function centerInboxId(externalRef: string | null): number | null {
+  const match = /^center:inbox:([1-9]\d*)$/.exec(externalRef ?? "");
+  if (match === null) return null;
+  const id = Number(match[1]);
+  return Number.isSafeInteger(id) ? id : null;
 }
 
 /** A pending approval card the duty center holds. Read-only here: it is decided in DingTalk. */

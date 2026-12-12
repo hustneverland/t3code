@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { resolveOwnerReceipt, type OwnerThreadInput } from "./ownerThreads.ts";
 import {
@@ -119,7 +120,11 @@ function threadWaitingSince(thread: WaitingThreadInput): number | null {
 export type WaitingItemSource =
   | { readonly kind: "dingtalk" }
   | { readonly kind: "center"; readonly inboxId: number }
-  | { readonly kind: "thread"; readonly threadId: DecisionRequest["threadId"] };
+  | {
+      readonly kind: "thread";
+      readonly environmentId: EnvironmentId;
+      readonly threadId: DecisionRequest["threadId"];
+    };
 
 type EnvironmentId = EnvironmentThreadShell["environmentId"];
 
@@ -169,29 +174,44 @@ export function buildWaitingItems<T extends WaitingThreadInput>(input: {
   const redRequests: Array<{ readonly item: Item; readonly since: number }> = [];
   const blue: Array<{ readonly item: Item; readonly since: number }> = [];
 
+  // Linked machines read the same duty center. A stale machine can still carry a previous
+  // revision. Keep the newest card per center ticket, but open each source in its own host.
+  const byRef = new Map<
+    string,
+    {
+      card: CenterApprovalCard;
+      environmentId: EnvironmentId;
+      requests: DecisionRequest[];
+      threads: Map<string, Extract<WaitingItemSource, { kind: "thread" }>>;
+    }
+  >();
   for (const inbox of input.inboxes) {
-    const joined = new Set<DecisionRequest["id"]>();
     for (const card of inbox.approvalCards) {
       const ref = centerInboxRef(card.inboxId);
-      const requests = inbox.decisionRequests.filter((request) => request.externalRef === ref);
-      for (const request of requests) joined.add(request.id);
-      const threadIds = [...new Set(requests.map((request) => request.threadId))];
-      cards.push({
-        kind: "approval-card",
-        key: `approval-card:${inbox.environmentId}:${card.cardId}`,
-        tier: "red",
-        environmentId: inbox.environmentId,
-        card,
-        requests,
-        sources: [
-          { kind: "dingtalk" },
-          { kind: "center", inboxId: card.inboxId },
-          ...threadIds.map((threadId) => ({ kind: "thread" as const, threadId })),
-        ],
-      });
+      const previous = byRef.get(ref);
+      if (previous === undefined || card.createdAt > previous.card.createdAt) {
+        byRef.set(ref, {
+          card,
+          environmentId: inbox.environmentId,
+          requests: [],
+          threads: new Map(),
+        });
+      }
     }
+  }
+  for (const inbox of input.inboxes) {
     for (const request of inbox.decisionRequests) {
-      if (joined.has(request.id)) continue;
+      const linked = request.externalRef === null ? undefined : byRef.get(request.externalRef);
+      if (linked !== undefined) {
+        const source = {
+          kind: "thread" as const,
+          environmentId: inbox.environmentId,
+          threadId: request.threadId,
+        };
+        linked.requests.push(request);
+        linked.threads.set(threadKey(source), source);
+        continue;
+      }
       const red = isRedLineDecisionCategory(request.category);
       (red ? redRequests : blue).push({
         item: {
@@ -204,6 +224,18 @@ export function buildWaitingItems<T extends WaitingThreadInput>(input: {
         since: toSortableTimestamp(request.createdAt) ?? 0,
       });
     }
+  }
+  for (const { card, environmentId, requests, threads } of byRef.values()) {
+    const sources = [...threads.values()];
+    cards.push({
+      kind: "approval-card",
+      key: `approval-card:${environmentId}:${card.cardId}`,
+      tier: "red",
+      environmentId: sources[0]?.environmentId ?? environmentId,
+      card,
+      requests,
+      sources: [{ kind: "dingtalk" }, { kind: "center", inboxId: card.inboxId }, ...sources],
+    });
   }
   for (const thread of input.threads) {
     blue.push({

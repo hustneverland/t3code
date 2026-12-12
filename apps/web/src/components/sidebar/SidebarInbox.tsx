@@ -1,6 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { centerInboxId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
@@ -118,7 +118,8 @@ function DecisionRequestCard(props: {
   const { request } = item;
   const { inbox } = props;
   const showsDetails = inbox.detailsCard === item.key;
-  const replying = inbox.replyCard === item.key;
+  const centerId = centerInboxId(request.externalRef);
+  const replying = centerId === null && inbox.replyCard === item.key;
   const sending = inbox.sendingCards.has(item.key);
   const reply = draft.trim();
   const submitReply = () => {
@@ -177,7 +178,7 @@ function DecisionRequestCard(props: {
             )}
           />
         </button>
-        <p className={cn(MUTED_LINE_CLASS_NAME, "wrap-anywhere", !showsDetails && "line-clamp-2")}>
+        <p className={cn(MUTED_LINE_CLASS_NAME, "whitespace-pre-wrap wrap-anywhere")}>
           {gt`Recommendation: ${{ text: request.recommendation }}`}
         </p>
         {showsDetails ? (
@@ -225,17 +226,33 @@ function DecisionRequestCard(props: {
           </form>
         ) : (
           <div className="mt-0.5 flex flex-wrap gap-1.5">
-            <Button size="xs" disabled={sending} onClick={() => inbox.acceptRecommendation(item)}>
-              {gt`Go with the recommendation`}
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={sending}
-              onClick={() => inbox.openReply(item.key)}
-            >
-              {gt({ context: "verb, opens a box to answer a decision request" })`Reply`}
-            </Button>
+            {centerId !== null ? (
+              <Button
+                size="xs"
+                variant="warning-outline"
+                onClick={() => inbox.decideInDingTalk(centerId)}
+              >
+                {gt`Decide in DingTalk`}
+              </Button>
+            ) : (
+              <>
+                <Button
+                  size="xs"
+                  disabled={sending}
+                  onClick={() => inbox.acceptRecommendation(item)}
+                >
+                  {gt`Go with the recommendation`}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={sending}
+                  onClick={() => inbox.openReply(item.key)}
+                >
+                  {gt({ context: "verb, opens a box to answer a decision request" })`Reply`}
+                </Button>
+              </>
+            )}
             <Button
               size="xs"
               variant="outline"
@@ -306,10 +323,13 @@ function ApprovalCard(props: {
                 {gt({ context: "where an approval came from" })`Center ticket`}
               </InboxTag>
             ) : (
-              <InboxTag key={source.threadId} tone="gray">
+              <InboxTag
+                key={scopedThreadKey(scopeThreadRef(source.environmentId, source.threadId))}
+                tone="gray"
+              >
                 {inboxSourceThreadName(
                   props.inbox.sourceThreadTitles.get(
-                    scopedThreadKey(scopeThreadRef(item.environmentId, source.threadId)),
+                    scopedThreadKey(scopeThreadRef(source.environmentId, source.threadId)),
                   ),
                 ) ?? gt({ context: "where an approval came from" })`Owner thread`}
               </InboxTag>
@@ -322,7 +342,7 @@ function ApprovalCard(props: {
             variant="warning-outline"
             data-sidebar-row={props.marker}
             data-sidebar-parent="shelf:attention"
-            onClick={() => props.inbox.decideInDingTalk(card)}
+            onClick={() => props.inbox.decideInDingTalk(card.inboxId)}
           >
             {gt`Decide in DingTalk`}
           </Button>

@@ -334,6 +334,27 @@ it("shows the reason and options of a request in place", async () => {
   await expect.element(card).toMatchTextContent("Send now");
 });
 
+it("keeps a linked request read-only when the pending center card disappears", async () => {
+  const decisionRequests = [{ ...redRequest, externalRef: "center:inbox:3868" }];
+  using context = setup({ snapshot: snapshot({ decisionRequests }) });
+  using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  using toast = vi.spyOn(toastManager, "add");
+  await using screen = await render(sidebar());
+  await expect.element(screen.getByTestId("sidebar-inbox-approval")).toBeInTheDocument();
+  context.showSnapshot(snapshot({ decisionRequests, approvalCards: [] }));
+  await screen.rerender(sidebar());
+  const card = screen.getByTestId("sidebar-inbox-decision");
+  await expect.element(card).toBeInTheDocument();
+  await expect
+    .element(card.getByRole("button", { name: "Go with the recommendation" }))
+    .not.toBeInTheDocument();
+  await expect.element(card.getByRole("button", { name: "Reply" })).not.toBeInTheDocument();
+  await press(card.getByRole("button", { name: "Decide in DingTalk" }));
+  expect(writeText).toHaveBeenCalledExactlyOnceWith("详情 3868");
+  await vi.waitFor(() => expect(toast).toHaveBeenCalledOnce());
+  expect(context.send).not.toHaveBeenCalled();
+});
+
 it("leaves an approval card to DingTalk: it copies the command and offers no answer", async () => {
   using _setup = setup({});
   using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);

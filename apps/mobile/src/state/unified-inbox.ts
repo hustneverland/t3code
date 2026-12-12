@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   CommandId,
+  centerInboxId,
   decisionCardMessageId,
   MessageId,
   type DecisionRequest,
@@ -101,6 +102,7 @@ export async function sendDecisionCardMessage(input: {
   readonly text: string;
 }): Promise<boolean> {
   const { environmentId, request } = input;
+  if (centerInboxId(request.externalRef) !== null) return false;
   const key = decisionRequestKey(environmentId, request.id);
   const live = appAtomRegistry.get(
     serverEnvironment.unifiedInboxLive({ environmentId, input: {} }),

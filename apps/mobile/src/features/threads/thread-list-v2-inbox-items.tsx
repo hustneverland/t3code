@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { centerInboxId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -121,6 +122,7 @@ function DecisionRequestCard(props: {
   const gt = useGT();
   const { item } = props;
   const { request } = item;
+  const centerId = centerInboxId(request.externalRef);
   const { replying, draft, expanded } = useDecisionCardState(item.key);
   const send = async (action: "accept" | "reply", text: string) => {
     const queued = await sendDecisionCardMessage({
@@ -156,10 +158,8 @@ function DecisionRequestCard(props: {
             {item.waitedLabel}
           </Text>
         </View>
-        <Text className="text-base font-t3-medium" numberOfLines={expanded ? undefined : 3}>
-          {request.title}
-        </Text>
-        <Text className="text-sm text-foreground-muted" numberOfLines={expanded ? undefined : 3}>
+        <Text className="text-base font-t3-medium">{request.title}</Text>
+        <Text className="text-sm text-foreground-muted">
           {gt`Recommendation: ${{ text: request.recommendation }}`}
         </Text>
         {expanded ? (
@@ -179,22 +179,30 @@ function DecisionRequestCard(props: {
         ) : null}
       </Pressable>
       <View className="mt-0.5 flex-row flex-wrap gap-2">
-        <CardButton
-          tone="primary"
-          label={gt`Go with the recommendation`}
-          onPress={() => {
-            void send(
-              "accept",
-              gt`Go with the recommendation for "${{ title: request.title }}": ${{ recommendation: request.recommendation }}`,
-            );
-          }}
-        />
-        <CardButton
-          label={gt({
-            context: "decision card button, opens a one-line reply to the request",
-          })`Reply`}
-          onPress={() => (replying ? closeDecisionReply(item.key) : openDecisionReply(item.key))}
-        />
+        {centerId !== null ? (
+          <DingTalkButton inboxId={centerId} />
+        ) : (
+          <>
+            <CardButton
+              tone="primary"
+              label={gt`Go with the recommendation`}
+              onPress={() => {
+                void send(
+                  "accept",
+                  gt`Go with the recommendation for "${{ title: request.title }}": ${{ recommendation: request.recommendation }}`,
+                );
+              }}
+            />
+            <CardButton
+              label={gt({
+                context: "decision card button, opens a one-line reply to the request",
+              })`Reply`}
+              onPress={() =>
+                replying ? closeDecisionReply(item.key) : openDecisionReply(item.key)
+              }
+            />
+          </>
+        )}
         <CardButton
           label={gt({ context: "decision card button, opens the thread that asked" })`Open thread`}
           onPress={() =>
@@ -205,7 +213,7 @@ function DecisionRequestCard(props: {
           }
         />
       </View>
-      {replying ? (
+      {centerId === null && replying ? (
         <View className="mt-0.5 flex-row items-center gap-2">
           {/* Uncontrolled, so an input method composing text is never interrupted; the key
               remounts it when a recycled cell draws another request. */}
@@ -239,6 +247,26 @@ function DecisionRequestCard(props: {
   );
 }
 
+function DingTalkButton({ inboxId }: { readonly inboxId: number }) {
+  const gt = useGT();
+  const decideInDingTalk = async () => {
+    // The approval bot in DingTalk reads this command in Chinese, whatever the app's language.
+    const command = `详情 ${inboxId}`;
+    if (await tryCopyTextWithHaptic(command, { target: "approval-command" })) {
+      showListNotice(gt`Copied "${{ command }}". Send it to the approval bot in DingTalk.`);
+    }
+    // Android would need a manifest query to ask first, so open and let a missing app fail.
+    await tryOpenExternalUrl(DINGTALK_URL);
+  };
+  return (
+    <CardButton
+      tone="danger"
+      label={gt`Decide in DingTalk`}
+      onPress={() => void decideInDingTalk()}
+    />
+  );
+}
+
 function ApprovalCard(props: {
   readonly item: ThreadListV2ApprovalCardListItem;
   readonly pane: Pane;
@@ -247,15 +275,6 @@ function ApprovalCard(props: {
   const gt = useGT();
   const { item } = props;
   const { card, threadId } = item;
-  const decideInDingTalk = async () => {
-    // The approval bot in DingTalk reads this command in Chinese, whatever the app's language.
-    const command = `详情 ${card.inboxId}`;
-    if (await tryCopyTextWithHaptic(command, { target: "approval-command" })) {
-      showListNotice(gt`Copied "${{ command }}". Send it to the approval bot in DingTalk.`);
-    }
-    // Android would need a manifest query to ask first, so open and let a missing app fail.
-    await tryOpenExternalUrl(DINGTALK_URL);
-  };
   return (
     <InboxCard pane={props.pane}>
       <View className="flex-row">
@@ -293,11 +312,7 @@ function ApprovalCard(props: {
         ))}
       </View>
       <View className="mt-0.5 flex-row flex-wrap gap-2">
-        <CardButton
-          tone="danger"
-          label={gt`Decide in DingTalk`}
-          onPress={() => void decideInDingTalk()}
-        />
+        <DingTalkButton inboxId={card.inboxId} />
         {threadId === null ? null : (
           <CardButton
             label={gt({

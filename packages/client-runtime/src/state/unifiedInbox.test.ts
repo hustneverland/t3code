@@ -390,7 +390,7 @@ describe("buildWaitingItems", () => {
     expect(merged?.kind === "approval-card" && merged.sources).toEqual([
       { kind: "dingtalk" },
       { kind: "center", inboxId: 3868 },
-      { kind: "thread", threadId: "owner-thread" },
+      { kind: "thread", environmentId, threadId: "owner-thread" },
     ]);
   });
 
@@ -405,7 +405,7 @@ describe("buildWaitingItems", () => {
     ]);
   });
 
-  it("keeps each environment's cards and requests apart", () => {
+  it("joins a center ticket across machines and opens the requesting machine's thread", () => {
     const other = EnvironmentId.make("environment-2");
     const items = buildWaitingItems({
       threads: [],
@@ -418,10 +418,25 @@ describe("buildWaitingItems", () => {
         },
       ],
     });
-    expect(keys(items)).toEqual([
-      `approval-card:${env}:card`,
-      `decision-request:${other}:elsewhere`,
-    ]);
+    expect(keys(items)).toEqual([`approval-card:${env}:card`]);
+    expect(items[0]).toMatchObject({ environmentId: other, requests: [{ id: "elsewhere" }] });
+  });
+
+  it("keeps one current version of a center card when a linked host still has the old one", () => {
+    const newest = { ...card("new", 1, at(40)), createdAt: at(20) };
+    const stale = { ...card("old", 1, at(40)), createdAt: at(10) };
+    const items = buildWaitingItems({
+      threads: [],
+      inboxes: [
+        { environmentId, approvalCards: [newest], decisionRequests: [] },
+        {
+          environmentId: EnvironmentId.make("other"),
+          approvalCards: [stale],
+          decisionRequests: [],
+        },
+      ],
+    });
+    expect(keys(items)).toEqual([`approval-card:${env}:new`]);
   });
 
   it("is empty when nothing waits", () => {

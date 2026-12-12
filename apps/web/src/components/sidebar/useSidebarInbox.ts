@@ -8,9 +8,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { WaitingItem } from "@t3tools/client-runtime/state/unified-inbox";
 import {
+  centerInboxId,
   decisionCardMessageId,
   MessageId,
-  type CenterApprovalCard,
   type EnvironmentId,
   type UnifiedInboxSnapshot,
 } from "@t3tools/contracts";
@@ -114,7 +114,8 @@ export function useSidebarInbox(input: {
     action: "accept" | "reply",
     text: string,
   ) => {
-    if (inFlightRef.current.has(item.key)) return false;
+    if (centerInboxId(item.request.externalRef) !== null || inFlightRef.current.has(item.key))
+      return false;
     inFlightRef.current.add(item.key);
     setSendingCards((current) => new Set(current).add(item.key));
     const { request, environmentId } = item;
@@ -181,8 +182,8 @@ export function useSidebarInbox(input: {
   const closeReply = useStableCallback((key: string) =>
     setReplyCard((current) => (current === key ? null : current)),
   );
-  const decideInDingTalk = useStableCallback((card: CenterApprovalCard) => {
-    const command = dingTalkDetailCommand(card.inboxId);
+  const decideInDingTalk = useStableCallback((inboxId: number) => {
+    const command = dingTalkDetailCommand(inboxId);
     copyToClipboard(command, { command });
     // Today's opener takes web links only, so this is a no-op until it allows the scheme.
     void settlePromise(async () => readLocalApi()?.shell.openExternal(DINGTALK_APP_URL));
@@ -218,7 +219,7 @@ export function useSidebarInbox(input: {
     if (item.kind !== "approval-card") continue;
     for (const source of item.sources) {
       if (source.kind !== "thread") continue;
-      const key = scopedThreadKey(scopeThreadRef(item.environmentId, source.threadId));
+      const key = scopedThreadKey(scopeThreadRef(source.environmentId, source.threadId));
       const title = input.allThreads.find((thread) => threadKeyOf(thread) === key)?.title;
       if (title !== undefined) sourceThreadTitles.set(key, title);
     }

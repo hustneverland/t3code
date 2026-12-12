@@ -1629,7 +1629,7 @@ function buildThreadListV2Inbox(input: {
           request: item.requests[0] ?? null,
           sources: item.sources.map((source): ThreadListV2WaitingSource =>
             source.kind === "thread"
-              ? { kind: "thread", title: sourceTitle(item.environmentId, source.threadId) }
+              ? { kind: "thread", title: sourceTitle(source.environmentId, source.threadId) }
               : { kind: source.kind },
           ),
         },
