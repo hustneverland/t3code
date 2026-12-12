@@ -5,6 +5,7 @@ import type { SavedRemoteConnection } from "../../lib/connection";
 import {
   canReceivePersonalNotifications,
   installPersonalNotifications,
+  personalNotificationAvailability,
   setPersonalNotifications,
 } from "./personalNotifications";
 
@@ -73,6 +74,20 @@ beforeEach(() => {
 });
 
 describe("direct notifications", () => {
+  it("distinguishes switched-off computers from HTTP routes and pending credentials", () => {
+    const http = { ...connection, httpBaseUrl: "http://example.test:3773/" };
+    expect(personalNotificationAvailability(connection, false)).toBe("disabled");
+    expect(personalNotificationAvailability(http, false)).toBe("disabled");
+    expect(personalNotificationAvailability(http, true)).toBe("http");
+    expect(personalNotificationAvailability({ ...connection, bearerToken: null }, true)).toBe(
+      "waiting",
+    );
+    expect(personalNotificationAvailability({ ...connection, relayManaged: true }, true)).toBe(
+      "directRequired",
+    );
+    expect(personalNotificationAvailability(connection, true)).toBe("ready");
+  });
+
   it.each([
     { httpBaseUrl: "http://example.test" },
     { httpBaseUrl: "https://name@example.test" },

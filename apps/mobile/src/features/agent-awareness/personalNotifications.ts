@@ -60,14 +60,27 @@ function directToken(connection: SavedRemoteConnection) {
   return connection.authenticationMethod === "bearer" ? connection.bearerToken : null;
 }
 
-export function canReceivePersonalNotifications(connection: SavedRemoteConnection | undefined) {
-  if (!connection || !directToken(connection)) return false;
+export function personalNotificationAvailability(
+  connection: SavedRemoteConnection | undefined,
+  enabled: boolean,
+) {
+  if (!enabled) return "disabled";
+  if (!connection) return "waiting";
+  if (connection.relayManaged) return "directRequired";
   try {
     const url = new URL(connection.httpBaseUrl);
-    return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash;
+    if (url.protocol === "http:") return "http";
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+      return "directRequired";
+    }
   } catch {
-    return false;
+    return "directRequired";
   }
+  return directToken(connection) ? "ready" : "waiting";
+}
+
+export function canReceivePersonalNotifications(connection: SavedRemoteConnection | undefined) {
+  return personalNotificationAvailability(connection, true) === "ready";
 }
 
 function enabledConnection(environmentId: EnvironmentId) {

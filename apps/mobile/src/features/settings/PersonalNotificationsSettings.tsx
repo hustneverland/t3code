@@ -17,8 +17,8 @@ import { useEnvironmentsWithScope } from "../../state/session";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
 import {
-  canReceivePersonalNotifications,
   personalEnvironment,
+  personalNotificationAvailability,
   personalStatus,
   setPersonalNotifications,
   subscribePersonalStatus,
@@ -95,22 +95,33 @@ export function PersonalNotificationsSettings() {
   const rows = connections.map((connection) => {
     const id = connection.environmentId;
     const checked = selected === id;
-    const eligible =
-      catalog.entries.get(id)?.enabled && canReceivePersonalNotifications(connection);
+    const entry = catalog.entries.get(id);
+    const availability = personalNotificationAvailability(
+      connection,
+      entry?.enabled === true && entry.unsupportedReason === undefined,
+    );
     const permitted = readable.has(id) && operable.has(id);
+    const environment = connection.environmentLabel || connection.displayUrl;
     let subtitle = connection.displayUrl;
     if (checked) subtitle = statusLabels[status];
-    else if (!eligible) subtitle = gt`Connect directly over HTTPS first.`;
+    else if (entry?.unsupportedReason !== undefined)
+      subtitle = gt`Not available on this environment`;
+    else if (availability === "disabled") subtitle = gt`${{ environment }} is switched off`;
+    else if (availability === "waiting") subtitle = gt`Waiting for connection…`;
+    else if (availability === "http") subtitle = gt`Using HTTP. Switch to HTTPS in Environments.`;
+    else if (availability === "directRequired") subtitle = gt`Connect directly over HTTPS first.`;
     else if (!permitted) subtitle = gt`Connect with permission to read and operate threads.`;
     else if (selected !== null) subtitle = gt`Turn off the other connection first.`;
     return (
       <SettingsSwitchRow
         key={id}
         icon="desktopcomputer"
-        label={connection.environmentLabel || connection.displayUrl}
+        label={environment}
         value={checked}
         subtitle={subtitle}
-        disabled={busy || (!checked && (selected !== null || !eligible || !permitted))}
+        disabled={
+          busy || (!checked && (selected !== null || availability !== "ready" || !permitted))
+        }
         onValueChange={(enabled) => toggle(id, enabled)}
       />
     );
