@@ -158,6 +158,25 @@ it.effect("an agent raises a decision request on its own thread without naming i
   }).pipe(Effect.provide(makeLayer(calls)));
 });
 
+it.effect("does not let a thread agent impersonate another requester", () => {
+  const calls: Calls = { created: [], withdrawn: [] };
+  return Effect.gen(function* () {
+    const create = yield* call(
+      "request_decision",
+      { ...ASK, threadId: otherThreadId },
+      threadScope,
+    );
+    const withdraw = yield* call(
+      "withdraw_decision_request",
+      { requestId: "dr-1", threadId: otherThreadId },
+      threadScope,
+    );
+    expect(declaredFailure(create)).toMatchObject({ code: "capability_denied" });
+    expect(declaredFailure(withdraw)).toMatchObject({ code: "capability_denied" });
+    expect(calls).toEqual({ created: [], withdrawn: [] });
+  }).pipe(Effect.provide(makeLayer(calls)));
+});
+
 it.effect("a command-line client must name the thread, and may not write when read-only", () => {
   const calls: Calls = { created: [], withdrawn: [] };
   return Effect.gen(function* () {

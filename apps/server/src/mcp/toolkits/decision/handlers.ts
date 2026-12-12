@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as DecisionRequests from "../../../unifiedInbox/DecisionRequests.ts";
@@ -24,16 +24,28 @@ const decisionFailure = (
     message: error.message,
   });
 
+// A command-line client names its thread. An agent cannot speak for or withdraw
+// requests from a different thread by supplying that thread's id.
+const decisionThread = Effect.fnUntraced(function* (threadId?: ThreadId) {
+  const { caller, projection } = yield* readThread(threadId);
+  if (caller !== undefined && caller.id !== projection.thread.id) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "An agent can only manage decision requests in its own thread.",
+    });
+  }
+  return projection.thread.id;
+});
+
 export const layer = McpToolAccess.toLayer(DecisionToolkit, {
   request_decision: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     ({ threadId, deadline, ...input }) =>
       Effect.gen(function* () {
-        // Resolves the caller's own thread when none is named, and refuses a missing one.
-        const { projection } = yield* readThread(threadId);
+        const target = yield* decisionThread(threadId);
         const requests = yield* DecisionRequests.DecisionRequests;
         const request = yield* requests
-          .create({ ...input, threadId: projection.thread.id, deadlineAt: deadline })
+          .create({ ...input, threadId: target, deadlineAt: deadline })
           .pipe(Effect.mapError(decisionFailure));
         return { requestId: request.id, threadId: request.threadId };
       }),
@@ -42,10 +54,10 @@ export const layer = McpToolAccess.toLayer(DecisionToolkit, {
     (input) => [input.threadId],
     ({ threadId, requestId }) =>
       Effect.gen(function* () {
-        const { projection } = yield* readThread(threadId);
+        const target = yield* decisionThread(threadId);
         const requests = yield* DecisionRequests.DecisionRequests;
         yield* requests
-          .withdraw({ id: requestId, threadId: projection.thread.id })
+          .withdraw({ id: requestId, threadId: target })
           .pipe(Effect.mapError(decisionFailure));
         return { requestId, withdrawn: true as const };
       }),
