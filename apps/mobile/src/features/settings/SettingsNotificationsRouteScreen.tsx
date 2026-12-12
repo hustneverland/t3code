@@ -36,6 +36,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
+import { supportsPersonalNotifications } from "../agent-awareness/personalNotifications";
+import { PersonalNotificationsSettings } from "./PersonalNotificationsSettings";
 import {
   openAndroidLiveUpdateSettings,
   supportsAndroidLiveUpdateSettings,
@@ -190,6 +192,7 @@ function useNotificationsReady(): boolean {
 
 export function SettingsNotificationsRouteScreen() {
   const gt = useGT();
+  if (supportsPersonalNotifications) return <PersonalNotificationsSettings />;
   if (!hasCloudPublicConfig()) {
     return (
       <SettingsScreen title={gt`Notifications`}>

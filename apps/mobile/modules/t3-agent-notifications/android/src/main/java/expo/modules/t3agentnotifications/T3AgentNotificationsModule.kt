@@ -11,6 +11,34 @@ class T3AgentNotificationsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3AgentNotifications")
 
+    Events("personalStatusChanged")
+    OnStartObserving {
+      PersonalMessaging.statusChanged = { sendEvent("personalStatusChanged", emptyMap<String, Any>()) }
+    }
+    OnStopObserving { PersonalMessaging.statusChanged = null }
+    OnDestroy { PersonalMessaging.statusChanged = null }
+
+    Function("personalEnvironment") {
+      appContext.reactContext?.let { PersonalMessaging.environment(it) }
+    }
+
+    Function("personalStatus") { PersonalMessaging.status }
+
+    AsyncFunction("configurePersonal") {
+        environmentId: String,
+        baseUrl: String,
+        token: String,
+        scheme: String,
+        enable: Boolean
+      ->
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      PersonalMessaging.configure(context, PersonalConnection(environmentId, baseUrl, token, scheme), enable)
+    }
+
+    AsyncFunction("clearPersonal") { environmentId: String ->
+      appContext.reactContext?.let { PersonalMessaging.clear(it, environmentId) }
+    }
+
     Function("configure") {
         deviceId: String,
         userId: String,

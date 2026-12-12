@@ -420,7 +420,7 @@ object AgentNotifications {
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setShowWhen(false)
 
-  private fun contentIntent(
+  internal fun contentIntent(
     context: Context,
     scheme: String,
     path: String?,
