@@ -1,6 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import {
+  ChatAttachmentId,
   CommandId,
+  GuestMessageId,
+  type OrchestrationV2ServerCommand,
+  RunId,
+  ScheduledTaskId,
   EventId,
   MessageId,
   ProjectId,
@@ -8,6 +13,10 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -17,6 +26,8 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as QuietThread from "./QuietThread.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -361,3 +372,254 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
     }),
   );
 });
+
+const quietHome = Effect.fnUntraced(function* (
+  threadIds: ReadonlyArray<ThreadId>,
+  receivers: ReadonlyArray<ThreadId> = [],
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* fs.makeTempDirectoryScoped();
+  const dir = path.join(home, ".local", "state", "aheng");
+  yield* fs.makeDirectory(dir, { recursive: true });
+  yield* fs.writeFileString(
+    path.join(dir, "quiet-threads.json"),
+    JSON.stringify({ threadIds, receivers, schedules: ["schedule:daily"] }),
+  );
+  return home;
+});
+
+it.effect(
+  "blocks unsolicited turns on configured threads before committing events or receipts",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:quiet");
+      const other = ThreadId.make("thread:ordinary");
+      const home = yield* quietHome([threadId, ThreadId.make("thread:second"), other], [other]);
+      yield* Effect.gen(function* () {
+        const engine = yield* Orchestrator.OrchestratorV2;
+        yield* createThread(threadId);
+        yield* createThread(other);
+        const message = sendMessage(threadId, "masquerading-as-web");
+        const before = yield* engine.getThreadProjection(threadId);
+        const mcp = {
+          ...message,
+          createdBy: "agent" as const,
+          creationSource: "mcp" as const,
+          senderThreadId: other,
+        };
+        const commands: OrchestrationV2ServerCommand[] = [
+          message,
+          mcp,
+          { ...mcp, dispatchMode: { type: "steer_active", targetRunId: RunId.make("active") } },
+          { ...mcp, dispatchMode: { type: "restart_active", targetRunId: RunId.make("active") } },
+          { ...mcp, dispatchMode: { type: "queue_after_active" }, explicitQueue: true },
+          {
+            ...mcp,
+            attachments: [
+              {
+                type: "image",
+                id: ChatAttachmentId.make("file"),
+                name: "test.png",
+                mimeType: "image/png",
+                sizeBytes: 12,
+              },
+            ],
+          },
+          { ...message, scheduledTaskId: ScheduledTaskId.make("daily") },
+          { ...message, guestMessageId: GuestMessageId.make("guest") },
+          {
+            type: "thread.metadata.update",
+            threadId,
+            commandId: message.commandId,
+            continuation: { messageId: message.messageId, text: "follow-up" },
+          },
+          {
+            type: "queued-run.edit",
+            threadId,
+            commandId: message.commandId,
+            runId: RunId.make("queued"),
+            text: "changed",
+          },
+        ];
+        for (const command of commands) {
+          const denied = yield* engine.dispatch(command).pipe(Effect.flip);
+          assert.equal(denied._tag, "OrchestratorCommandRejectedError");
+          assert.match(userFacingDispatchErrorMessage(denied) ?? "", /not delivered/);
+        }
+        for (const subject of ["cli", "cli-issued-session", "mcp-client", "unknown"]) {
+          const denied = yield* engine
+            .dispatch(message)
+            .pipe(QuietThread.fromClient({ subject }, message.commandId), Effect.flip);
+          assert.equal(denied._tag, "OrchestratorCommandRejectedError");
+        }
+        assert.deepEqual(yield* engine.getThreadProjection(threadId), before);
+        const fromDesktop = QuietThread.fromClient(
+          { subject: "desktop-bootstrap" },
+          message.commandId,
+        );
+        const sent = yield* engine.dispatch(message).pipe(fromDesktop);
+        assert.isUndefined(sent.replayed);
+        assert.isTrue((yield* engine.dispatch(message).pipe(fromDesktop)).replayed);
+        const mobile = {
+          ...sendMessage(threadId, "decision-reply:request:mobile"),
+          creationSource: "mobile" as const,
+          dispatchMode: { type: "queue_after_active" as const },
+        };
+        yield* engine
+          .dispatch(mobile)
+          .pipe(QuietThread.fromClient({ subject: "one-time-token" }, mobile.commandId));
+        const after = yield* engine.getThreadProjection(threadId);
+        assert.deepEqual(
+          after.messages.map((entry) => entry.text),
+          [message.text, mobile.text],
+        );
+        assert.equal(after.runs.at(-1)?.status, "queued");
+        yield* engine.dispatch(sendMessage(other, "other"));
+        assert.lengthOf((yield* engine.getThreadProjection(other)).runs, 1);
+      }).pipe(Effect.provide(layerTest), Effect.provideService(HostProcess.HomeDirectory, home));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("records checks and ends a pull request watch without waking a quiet thread", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:quiet-watch");
+    const home = yield* quietHome([threadId]);
+    yield* Effect.gen(function* () {
+      const engine = yield* Orchestrator.OrchestratorV2;
+      yield* createThread(threadId);
+      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
+      yield* engine.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("quiet-watch-start"),
+        threadId,
+        ...key,
+        watching: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/7", source: "agent" },
+      });
+      const watchOf = engine
+        .getThreadShell(threadId)
+        .pipe(Effect.map((thread) => thread?.pullRequests?.[0]?.watch));
+      const started = yield* watchOf;
+      assert.isDefined(started);
+      const recorded = { ...started, headSha: "abc123", failedChecks: ["lint"], wakes: 1 };
+      for (const watch of [recorded, null]) {
+        const summary = watch === null ? "Closed" : "Checks failed";
+        yield* engine.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make("quiet-watch:" + summary),
+          threadId,
+          ...key,
+          startedAt: started.startedAt,
+          watch,
+          wake: {
+            messageId: MessageId.make("quiet-watch:" + summary),
+            text: summary,
+            notification: { source: { kind: "monitor" }, outcome: "updated", summary },
+          },
+        });
+        assert.deepEqual(yield* watchOf, watch ?? undefined);
+      }
+      const projection = yield* engine.getThreadProjection(threadId);
+      assert.deepEqual(projection.messages, []);
+      assert.deepEqual(projection.runs, []);
+    }).pipe(Effect.provide(layerTest), Effect.provideService(HostProcess.HomeDirectory, home));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps on-return compaction before the owner's follow-up across queue recovery", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:quiet-on-return");
+    const home = yield* quietHome([threadId]);
+    yield* Effect.gen(function* () {
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* createThread(threadId);
+      const compact = {
+        ...sendMessage(threadId, "compact-web"),
+        text: "/compact",
+        idleCompaction: "onReturn" as const,
+      };
+      const desktop = QuietThread.fromClient({ subject: "desktop-bootstrap" }, compact.commandId);
+      const invalid: OrchestrationV2ServerCommand[] = [
+        { ...compact, idleCompaction: "beforeCacheExpires" },
+        { ...compact, text: "unsolicited" },
+        { ...compact, createdBy: "agent" },
+        { ...compact, creationSource: "server" },
+        { ...compact, senderThreadId: ThreadId.make("sender") },
+        {
+          ...compact,
+          attachments: [
+            {
+              type: "image",
+              id: ChatAttachmentId.make("quiet-compact-file"),
+              name: "test.png",
+              mimeType: "image/png",
+              sizeBytes: 4,
+            },
+          ],
+        },
+      ];
+      for (const command of invalid) {
+        const denied = yield* engine.dispatch(command).pipe(desktop, Effect.flip);
+        assert.equal(denied._tag, "OrchestratorCommandRejectedError");
+      }
+      const external = yield* engine.dispatch(compact).pipe(Effect.flip);
+      assert.equal(external._tag, "OrchestratorCommandRejectedError");
+      yield* engine.dispatch(compact).pipe(desktop);
+      for (const id of ["compact-mobile", "body"]) {
+        const command = {
+          ...sendMessage(threadId, id),
+          creationSource: "mobile" as const,
+          dispatchMode: { type: "queue_after_active" as const },
+          ...(id === "compact-mobile"
+            ? { text: "/compact", idleCompaction: "onReturn" as const }
+            : {}),
+        };
+        yield* engine
+          .dispatch(command)
+          .pipe(QuietThread.fromClient({ subject: "one-time-token" }, command.commandId));
+      }
+      const before = yield* engine.getThreadProjection(threadId);
+      assert.deepEqual(
+        before.runs.map((run) => run.status),
+        ["starting", "queued", "queued"],
+      );
+      const mobile = before.messages.find((message) => message.id === "message:compact-mobile")!;
+      assert.equal(mobile.idleCompaction, "onReturn");
+      assert.isFalse(QuietThread.storedInput({ ...mobile, idleCompaction: "beforeCacheExpires" }));
+      assert.isFalse(QuietThread.storedInput({ ...mobile, creationSource: "server" }));
+      for (const id of ["compact-web", "compact-mobile"]) {
+        const active = (yield* engine.getThreadProjection(threadId)).runs.find(
+          (run) => run.status === "starting",
+        )!;
+        assert.equal(active.userMessageId, MessageId.make(`message:${id}`));
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`quiet-compact-completed:${id}`),
+              type: "run.updated",
+              threadId,
+              runId: active.id,
+              occurredAt: now,
+              payload: { ...active, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* engine.resumeQueuedRuns;
+      }
+      const after = yield* engine.getThreadProjection(threadId);
+      assert.deepEqual(
+        after.runs.map((run) => run.status),
+        ["completed", "completed", "starting"],
+      );
+      assert.deepEqual(
+        after.runs.map(
+          (run) => after.messages.find((message) => message.id === run.userMessageId)?.text,
+        ),
+        ["/compact", "/compact", "body"],
+      );
+    }).pipe(Effect.provide(layerTest), Effect.provideService(HostProcess.HomeDirectory, home));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

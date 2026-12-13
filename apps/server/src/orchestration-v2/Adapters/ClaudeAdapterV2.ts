@@ -13,6 +13,7 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
 import { field, text } from "../unknownField.ts";
+import * as QuietThread from "../QuietThread.ts";
 import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workflowAgentAnswers.ts";
 import {
   initialWorkflowAgentTranscriptCursor,
@@ -107,7 +108,7 @@ import {
   defaultInstanceIdForDriver,
   isCompactionCommandMessage,
   parseGoalCommand,
-  type MessageId,
+  MessageId,
   mcpServerVariableRecord,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
@@ -11289,11 +11290,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return;
           }
           const reports = yield* takeWakeReports(nativeThreadId);
+          const batch = [...(reports?.values() ?? [])];
           const notification = backgroundWorkNotification(
             monitorEvent
               ? [{ kind: "monitor", outcome: "updated" }]
-              : [...(reports?.values() ?? [])].map((entry) => entry.report),
+              : batch.map((entry) => entry.report),
           );
+          // The generic notification loses the original work kinds. Preserve a single turn's
+          // mixed command and subagent results through queueing without admitting other wakes.
+          const mixedToolResults =
+            notification?.source.kind === "background_task" &&
+            batch.length > 1 &&
+            batch.every(
+              ({ turn, report }) =>
+                turn === batch[0]!.turn &&
+                (report.kind === "command" || report.kind === "subagent"),
+            );
           yield* Effect.logInfo("orchestration-v2.claude-wake-turn-detected", {
             providerSessionId: input.providerSessionId,
             threadId: route.threadId,
@@ -11307,6 +11319,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             providerThreadId: route.providerThreadId,
             driver: CLAUDE_PROVIDER,
             detail: buffered?.detail ?? null,
+            ...(mixedToolResults
+              ? {
+                  messageId: MessageId.make(
+                    `${QuietThread.mixedToolResultPrefix}${yield* random.uuidV4()}`,
+                  ),
+                }
+              : {}),
             ...(notification === null ? {} : { notification }),
             clearIfCurrent: retire,
             onRunEndedWithoutStarting: retire,

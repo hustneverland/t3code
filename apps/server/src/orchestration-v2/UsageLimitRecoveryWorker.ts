@@ -7,6 +7,7 @@ import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as QuietThread from "./QuietThread.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -128,6 +129,8 @@ const makeSweep = Effect.gen(function* () {
             threadId: command.threadId,
             limitRecovery: command.limitRecovery,
           });
+        } else if (command.type === "message.dispatch") {
+          yield* threads.dispatch(command).pipe(QuietThread.fromRun(command.messageId));
         } else {
           yield* threads.dispatch(command);
         }

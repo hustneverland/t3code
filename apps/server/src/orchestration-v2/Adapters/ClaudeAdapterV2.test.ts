@@ -20933,6 +20933,50 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       uuid: input.uuid,
       session_id: WAKE_NATIVE_SESSION,
     });
+  it.effect("identifies a joint command and subagent result in one native wake", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const subagent = { taskId: "mixed-result-agent", toolUseId: "mixed-result-tool" };
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-mixed-results"),
+          text: "Review and run checks.",
+          attachments: [],
+        }),
+      );
+      yield* harness.offerAndWait(wakeTaskStarted);
+      yield* harness.offerAndWait(
+        makeSubagentTaskStartedFrame({ ...subagent, uuid: "mixed-result-start" }),
+      );
+      yield* harness.offerAndWait(turnOneResult);
+      yield* harness.awaitTerminal(1);
+      yield* harness.offerAndWait(wakeNotification);
+      yield* harness.offerAndWait(
+        makeSubagentNotificationFrame({
+          ...subagent,
+          summary: "Reviewed",
+          uuid: "mixed-result-end",
+        }),
+      );
+      yield* harness.awaitContinuation(1);
+      const request = harness.continuationRequests[0]!;
+      assert.equal(request.notification?.source.kind, "background_task");
+      assert.match(request.messageId ?? "", /^claude-tool-results:/);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   const subagentRouting = (
     events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
     nativeToolIds: ReadonlyArray<string>,

@@ -1,3 +1,5 @@
+import * as QuietThread from "./QuietThread.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -2640,6 +2642,99 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           ["provider-turn.start"],
         );
       }),
+  );
+
+  it.effect("resumes the owner's queued async answer in a quiet thread", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const dir = path.join(home, ".local", "state", "aheng");
+      const threadId = ThreadId.make("quiet-async-question");
+      yield* fs.makeDirectory(dir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(dir, "quiet-threads.json"),
+        JSON.stringify({ threadIds: [threadId] }),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("quiet-async-question-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: ProjectId.make("quiet-async-question-project"),
+          title: "Async question",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        const commandId = CommandId.make("quiet-async-question-start");
+        yield* orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            commandId,
+            threadId,
+            messageId: MessageId.make("quiet-async-question-first"),
+            createdBy: "user",
+            creationSource: "web",
+            text: "Start work",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+          })
+          .pipe(QuietThread.fromClient({ subject: "desktop-bootstrap" }, commandId));
+        const active = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const { requestId } = yield* seedPendingQuestion(threadId, active.id, { type: "message" });
+        const reply = {
+          type: "runtime-request.respond" as const,
+          commandId: CommandId.make("quiet-async-question-answer"),
+          threadId,
+          requestId,
+          answers: { color: "Blue", sizes: ["Small"] },
+        };
+        const refused = yield* orchestrator.dispatch(reply).pipe(Effect.flip);
+        assert.equal(refused._tag, "OrchestratorCommandRejectedError");
+        yield* orchestrator
+          .dispatch(reply)
+          .pipe(QuietThread.fromClient({ subject: "one-time-token" }, reply.commandId));
+        const queued = yield* orchestrator.getThreadProjection(threadId);
+        const answer = queued.messages.find((item) => item.id === `async-answer:${requestId}`)!;
+        assert.equal(answer.creationSource, "server");
+        assert.isFalse(QuietThread.storedInput({ ...answer, senderThreadId: threadId }));
+        assert.isFalse(
+          QuietThread.storedInput({ ...answer, scheduledTaskId: ScheduledTaskId.make("daily") }),
+        );
+        assert.isFalse(QuietThread.storedInput({ ...answer, id: MessageId.make("unrelated") }));
+        assert.equal(queued.runs.find((run) => run.userMessageId === answer.id)?.status, "queued");
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("quiet-async-question-finished"),
+              type: "run.updated",
+              threadId,
+              runId: active.id,
+              occurredAt: now,
+              payload: { ...active, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.resumeQueuedRuns;
+        const resumed = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          resumed.runs.filter((run) => run.userMessageId === answer.id).map((run) => run.status),
+          ["starting"],
+        );
+      }).pipe(
+        Effect.provide(Layer.fresh(layerTest)),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("answers an async question after its provider exits and commits the answer once", () =>
