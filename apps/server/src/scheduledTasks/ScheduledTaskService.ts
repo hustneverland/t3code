@@ -96,6 +96,8 @@ const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isOrchestratorCommandRejectedError = Schema.is(OrchestratorCommandRejectedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
+/** Read-validate-write rounds a settings save or switch makes before reporting a conflict. */
+const SAVE_ATTEMPTS = 3;
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
 const WEBHOOK_FILTERED_DELIVERY_RETENTION = 20;
@@ -642,7 +644,10 @@ export const layer = Layer.effect(
       WHERE task_id = ${id}
     `.pipe(NodeSqliteClient.readOnly);
 
-    const findTask = Effect.fn("ScheduledTaskService.findTask")(function* (id: ScheduledTaskId) {
+    /** The task and the stored row it came from, which a guarded write compares against. */
+    const findTaskWithRow = Effect.fn("ScheduledTaskService.findTaskWithRow")(function* (
+      id: ScheduledTaskId,
+    ) {
       const rows = yield* getRows(id).pipe(
         Effect.mapError((cause) =>
           taskError("Could not load schedule task.", { taskId: id, cause }),
@@ -650,8 +655,11 @@ export const layer = Layer.effect(
       );
       const row = rows[0];
       if (row === undefined) return null;
-      return withPolicy(yield* decodeRow(row, yield* readWebhookOrigin));
+      return { task: withPolicy(yield* decodeRow(row, yield* readWebhookOrigin)), row };
     });
+
+    const findTask = (id: ScheduledTaskId) =>
+      findTaskWithRow(id).pipe(Effect.map((found) => found?.task ?? null));
 
     const findWebhookCredentials = (id: ScheduledTaskId) =>
       getRows(id).pipe(
@@ -679,9 +687,13 @@ export const layer = Layer.effect(
     });
 
     // Run transitions own run-state columns; settings saves must not overwrite them.
-    // Check existence in the write so edits cannot undo concurrent deletion.
+    // Check existence in the write so edits cannot undo concurrent deletion. The write lands only
+    // on the row this save read: a changed binding, mode, project or enabled state is a conflict,
+    // so the caller validates again instead of enabling a destination it never checked.
     const saveTask = (
       task: ScheduledTask,
+      /** The stored row this save read, or null when it read none. */
+      expected: ScheduledTaskRow | null,
       requireExisting: boolean,
       /** The schedule this save read, when it left the schedule unchanged. */
       keptSchedule: ScheduledTask["schedule"] | null,
@@ -787,6 +799,12 @@ export const layer = Layer.effect(
             WHEN ${webhook.secretChanged ? 1 : 0} = 1 THEN excluded.webhook_secret
             ELSE scheduled_tasks.webhook_secret
           END
+        WHERE ${expected === null ? 0 : 1} = 1
+          AND scheduled_tasks.created_at IS ${expected?.created_at ?? null}
+          AND scheduled_tasks.project_id IS ${expected?.project_id ?? null}
+          AND scheduled_tasks.thread_id IS ${expected?.thread_id ?? null}
+          AND scheduled_tasks.thread_mode IS ${expected?.thread_mode ?? null}
+          AND scheduled_tasks.enabled IS ${expected?.enabled ?? null}
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
@@ -794,8 +812,24 @@ export const layer = Layer.effect(
         ),
         Effect.flatMap((rows) =>
           rows.length > 0
-            ? Effect.void
-            : taskError("Schedule task not found.", { taskId: task.id }),
+            ? Effect.succeed("saved" as const)
+            : // Nothing written: the row is gone (a required edit of a deleted task), or it
+              // changed since this save read it.
+              taskRowExists(task.id).pipe(
+                Effect.flatMap((exists) =>
+                  exists
+                    ? Effect.succeed("conflict" as const)
+                    : taskError("Schedule task not found.", { taskId: task.id }),
+                ),
+              ),
+        ),
+      );
+
+    const taskRowExists = (id: ScheduledTaskId) =>
+      sql<{ task_id: string }>`SELECT task_id FROM scheduled_tasks WHERE task_id = ${id}`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError((cause) =>
+          taskError("Could not load schedule task.", { taskId: id, cause }),
         ),
       );
 
@@ -1547,17 +1581,21 @@ export const layer = Layer.effect(
         : scheduledRunGuard(thread);
 
     /**
-     * A new destination must exist, be live and belong to the project. An enabled task, new or
-     * kept on its thread, must also be bound where its runs are accepted: otherwise every run is
-     * refused at dispatch. A disabled save skips that check, so a stuck task can still be turned
-     * off, and enabling checks again.
+     * A new destination must be live and in the project; an enabled task's thread must exist and
+     * accept its runs, and one that starts running must not be archived. Disabled saves skip that,
+     * so a stuck task can be paused, unbound or rebound; an enabled one keeps title edits.
      */
     const requireDestinationThread = Effect.fn("ScheduledTaskService.requireDestinationThread")(
       function* (
         threadId: ThreadId,
         projectId: ProjectId,
         taskId: ScheduledTaskId,
-        check: { readonly changed: boolean; readonly enabled: boolean },
+        check: {
+          readonly changed: boolean;
+          readonly enabled: boolean;
+          /** The save starts the task running: newly enabled, or enabled with a new schedule. */
+          readonly activating: boolean;
+        },
       ) {
         const thread = yield* threadManagement
           .getThreadShell(threadId)
@@ -1566,10 +1604,14 @@ export const layer = Layer.effect(
               taskError("Could not read the destination thread.", { taskId, cause }),
             ),
           );
+        if (thread === null || thread.deletedAt !== null) {
+          if (check.changed || check.enabled) {
+            return yield* taskError("That thread no longer exists.", { taskId });
+          }
+          return;
+        }
         if (
           check.enabled &&
-          thread !== null &&
-          thread.deletedAt === null &&
           (yield* refusesScheduledRuns(thread).pipe(
             Effect.mapError((cause) =>
               taskError("Could not read the destination thread.", { taskId, cause }),
@@ -1581,18 +1623,13 @@ export const layer = Layer.effect(
             { taskId },
           );
         }
-        // An unchanged destination is not rechecked, so a task on an archived thread stays editable.
-        if (!check.changed) return;
-        if (thread === null || thread.deletedAt !== null) {
-          return yield* taskError("That thread no longer exists.", { taskId });
-        }
-        if (thread.archivedAt !== null) {
+        if ((check.changed || check.activating) && thread.archivedAt !== null) {
           return yield* taskError(
             "That thread is archived. Unarchive it or pick another destination.",
             { taskId },
           );
         }
-        if (thread.projectId !== projectId) {
+        if (check.changed && thread.projectId !== projectId) {
           return yield* taskError("That thread belongs to a different project.", { taskId });
         }
       },
@@ -1624,10 +1661,31 @@ export const layer = Layer.effect(
         (input.commandId
           ? scheduledTaskIdForCommand(input.commandId)
           : ScheduledTaskId.make(`scheduled-task:${uuid}`));
+      // Secret refs are one-use, so a retried attempt reuses what an earlier attempt consumed.
+      const consumedSecrets = new Map<string, string | undefined>();
+      for (let attempt = 1; ; attempt++) {
+        const saved = yield* upsertAttempt(input, id, now, consumedSecrets);
+        if (saved !== null) return saved;
+        if (attempt >= SAVE_ATTEMPTS) {
+          return yield* taskError("The task changed while it was being saved. Try again.", {
+            taskId: id,
+          });
+        }
+      }
+    });
+
+    /** One read, validate and guarded write; null when the row changed in between. */
+    const upsertAttempt = Effect.fn("ScheduledTaskService.upsertAttempt")(function* (
+      input: Parameters<ScheduledTaskService["Service"]["upsert"]>[0],
+      id: ScheduledTaskId,
+      now: DateTime.Zoned,
+      consumedSecrets: Map<string, string | undefined>,
+    ) {
       // Look up by the *resolved* id so idempotent creates (commandId replays)
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
-      const existingTask = yield* findTask(id);
+      const stored = yield* findTaskWithRow(id);
+      const existingTask = stored?.task ?? null;
       const threadMode = resolveThreadMode(input, existingTask);
       const keptThreadId =
         input.threadId ?? (input.unbindThread === true ? null : (existingTask?.threadId ?? null));
@@ -1637,27 +1695,6 @@ export const layer = Layer.effect(
         existingTask.projectId !== input.projectId &&
         keptThreadId === existingTask.threadId;
       const threadId = threadMode === "new_thread" || movedOffThread ? null : keptThreadId;
-      // `threadId` is the thread this save keeps or sets, including one a replayed create or a
-      // fresh-session save keeps from the stored row.
-      const destinationChanged = threadId !== existingTask?.threadId;
-      if (threadId !== null && (destinationChanged || input.enabled)) {
-        yield* requireDestinationThread(threadId, input.projectId, id, {
-          changed: destinationChanged,
-          enabled: input.enabled,
-        });
-      }
-      // Refused on save rather than at run time; a disabled task can still be saved, so one
-      // stored above the ceiling can be turned off before its mode is lowered. A task bound to a
-      // thread runs in that thread's mode, which the orchestrator checks instead. Checked before
-      // the save consumes a webhook secret.
-      const modeDenial =
-        input.enabled && threadId === null
-          ? managedRuntimeModeDenial(managedPolicy.summary, input.runtimeMode)
-          : undefined;
-      if (modeDenial !== undefined) return yield* taskError(modeDenial, { taskId: id });
-      // Keep the existing next_run_at when the schedule itself is untouched:
-      // editing a title or prompt must not postpone (or resurrect) a due
-      // run — only schedule/enabled changes restart the clock.
       const schedule: ScheduledTask["schedule"] =
         input.schedule.type === "webhook"
           ? {
@@ -1689,6 +1726,32 @@ export const layer = Layer.effect(
           : input.schedule.type === "once"
             ? { type: "once", runAt: iso(DateTime.makeUnsafe(input.schedule.runAt)) }
             : input.schedule;
+      // Keep the existing next_run_at when the schedule itself is untouched:
+      // editing a title or prompt must not postpone (or resurrect) a due
+      // run — only schedule/enabled changes restart the clock.
+      const scheduleUnchanged =
+        existingTask !== null &&
+        existingTask.enabled === input.enabled &&
+        isSameSchedule(existingTask.schedule, schedule);
+      // `threadId` is the thread this save keeps or sets, including one a replayed create or a
+      // fresh-session save keeps from the stored row.
+      const destinationChanged = threadId !== existingTask?.threadId;
+      if (threadId !== null && (destinationChanged || input.enabled)) {
+        yield* requireDestinationThread(threadId, input.projectId, id, {
+          changed: destinationChanged,
+          enabled: input.enabled,
+          activating: input.enabled && !scheduleUnchanged,
+        });
+      }
+      // Refused on save rather than at run time; a disabled task can still be saved, so one
+      // stored above the ceiling can be turned off before its mode is lowered. A task bound to a
+      // thread runs in that thread's mode, which the orchestrator checks instead. Checked before
+      // the save consumes a webhook secret.
+      const modeDenial =
+        input.enabled && threadId === null
+          ? managedRuntimeModeDenial(managedPolicy.summary, input.runtimeMode)
+          : undefined;
+      if (modeDenial !== undefined) return yield* taskError(modeDenial, { taskId: id });
       const webhook =
         input.schedule.type === "webhook"
           ? yield* Effect.gen(function* () {
@@ -1699,17 +1762,19 @@ export const layer = Layer.effect(
               // save consumes it, so it cannot be used again. A replay of a
               // save that already used it keeps the secret that save stored.
               const replay = input.commandId !== undefined && existing?.secret != null;
+              const ref = signature?.secretRef;
               const fromRef =
-                signature?.secretRef === undefined
+                ref === undefined
                   ? undefined
-                  : yield* secretRequests
-                      .consume({ ref: signature.secretRef, projectId: input.projectId })
-                      .pipe(
+                  : consumedSecrets.has(ref)
+                    ? consumedSecrets.get(ref)
+                    : yield* secretRequests.consume({ ref, projectId: input.projectId }).pipe(
                         Effect.catch((error) =>
                           replay
-                            ? Effect.void
+                            ? Effect.undefined
                             : Effect.fail(taskError(error.message, { taskId: id })),
                         ),
+                        Effect.tap((value) => Effect.sync(() => consumedSecrets.set(ref, value))),
                       );
               // A ref, when given, is the only source: a plain secret sent
               // alongside it must not replace what a replayed save stored.
@@ -1729,10 +1794,6 @@ export const layer = Layer.effect(
         input.projectId,
         input.workspaceStrategy,
       );
-      const scheduleUnchanged =
-        existingTask !== null &&
-        existingTask.enabled === input.enabled &&
-        isSameSchedule(existingTask.schedule, schedule);
       if (!scheduleUnchanged)
         yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
       const task: ScheduledTask = {
@@ -1760,13 +1821,15 @@ export const layer = Layer.effect(
         lastRunError: existingTask?.lastRunError ?? null,
         runCount: existingTask?.runCount ?? 0,
       };
-      yield* saveTask(
+      const outcome = yield* saveTask(
         task,
+        stored?.row ?? null,
         input.requireExisting === true,
         scheduleUnchanged ? existingTask.schedule : null,
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,
       );
+      if (outcome === "conflict") return null;
       yield* notifyChanged;
       return { task: (yield* findTask(id)) ?? task };
     });
@@ -1774,7 +1837,26 @@ export const layer = Layer.effect(
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
     )(function* (input) {
-      const existing = yield* loadTask(input.id);
+      for (let attempt = 1; ; attempt++) {
+        const switched = yield* setEnabledAttempt(input);
+        if (switched !== null) return switched;
+        if (attempt >= SAVE_ATTEMPTS) {
+          return yield* taskError("The task changed while it was being switched. Try again.", {
+            taskId: input.id,
+          });
+        }
+      }
+    });
+
+    /** One read, validate and guarded switch; null when the row changed in between. */
+    const setEnabledAttempt = Effect.fn("ScheduledTaskService.setEnabledAttempt")(function* (
+      input: Parameters<ScheduledTaskService["Service"]["setEnabled"]>[0],
+    ) {
+      const stored = yield* findTaskWithRow(input.id);
+      if (stored === null) {
+        return yield* taskError("Schedule task not found.", { taskId: input.id });
+      }
+      const { task: existing, row } = stored;
       if (existing.enabled === input.enabled) return { task: existing };
       if (
         input.enabled &&
@@ -1794,6 +1876,7 @@ export const layer = Layer.effect(
         yield* requireDestinationThread(existing.threadId, existing.projectId, input.id, {
           changed: false,
           enabled: true,
+          activating: true,
         });
       }
       const now = yield* localNow;
@@ -1803,27 +1886,36 @@ export const layer = Layer.effect(
         input.id,
       );
       const next = nextRunAt({ enabled: input.enabled, schedule: existing.schedule }, now);
-      // RETURNING so a task deleted between the load and this UPDATE is a
+      // The switch lands only on the row checked above: a binding, project, mode, runtime mode,
+      // schedule or enabled state changed since then is a conflict, so it is read and checked
+      // again. RETURNING reports the row as written, and an empty result after a delete is a
       // visible not-found error, not a false success.
-      const updated = yield* sql<{ task_id: string }>`
+      const updated = yield* sql<ScheduledTaskRow>`
           UPDATE scheduled_tasks
           SET enabled = ${input.enabled ? 1 : 0},
               next_run_at = ${next},
               updated_at = ${iso(now)}
           WHERE task_id = ${input.id}
-          RETURNING task_id
+            AND created_at IS ${row.created_at}
+            AND project_id IS ${row.project_id}
+            AND thread_id IS ${row.thread_id}
+            AND thread_mode IS ${row.thread_mode}
+            AND runtime_mode IS ${row.runtime_mode}
+            AND schedule_json IS ${row.schedule_json}
+            AND enabled IS ${row.enabled}
+          RETURNING *
         `.pipe(
         Effect.mapError((cause) =>
           taskError("Could not update schedule task.", { taskId: input.id, cause }),
         ),
       );
-      if (updated.length === 0) {
+      const written = updated[0];
+      if (written === undefined) {
+        if (yield* taskRowExists(input.id)) return null;
         return yield* taskError("Schedule task not found.", { taskId: input.id });
       }
       yield* notifyChanged;
-      return {
-        task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) },
-      };
+      return { task: withPolicy(yield* decodeRow(written, yield* readWebhookOrigin)) };
     });
 
     const forgetWebhookTask = (id: ScheduledTaskId) =>

@@ -1368,6 +1368,236 @@ it.effect("keeps an enabled task off a thread that refuses scheduled runs", () =
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("does not start a task on a thread that is gone or archived", () =>
+  Effect.gen(function* () {
+    const project = ProjectId.make("project:test");
+    const destination = ThreadId.make("thread:destination");
+    const archivedAt = "2026-11-05T00:00:00.000Z";
+    const shells = yield* Ref.make<ReadonlyMap<ThreadId, never>>(
+      new Map([[destination, threadShell(project)]]),
+    );
+    const setShell = (shell: never | null) =>
+      Ref.update(shells, (all) => {
+        const next = new Map(all);
+        if (shell === null) next.delete(destination);
+        else next.set(destination, shell);
+        return next;
+      });
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: (threadId) =>
+              Ref.get(shells).pipe(Effect.map((all) => all.get(threadId) ?? null)),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const id = ScheduledTaskId.make("task:stale-destination");
+      const save = (
+        input: Partial<Pick<ScheduledTaskUpsertInput, "enabled" | "title" | "schedule">> &
+          Partial<Pick<ScheduledTaskUpsertInput, "threadId" | "threadMode">> = {},
+      ) =>
+        service.upsert({
+          id,
+          title: "Follow up",
+          prompt: "Check progress",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: project,
+          threadId: destination,
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          ...input,
+        });
+      const stored = service.list().pipe(
+        Effect.map(({ tasks }) => tasks.find((task) => task.id === id)),
+        Effect.map((task) => [task?.enabled, task?.threadId, task?.title]),
+      );
+      const gone = "That thread no longer exists.";
+      const archived = "That thread is archived. Unarchive it or pick another destination.";
+
+      yield* save({ enabled: false });
+      yield* setShell(threadShell(project, { archivedAt }));
+      // Turning a paused task back on, by switch or by save, checks that its thread is live.
+      assert.equal(
+        (yield* service.setEnabled({ id, enabled: true }).pipe(Effect.flip)).message,
+        archived,
+      );
+      assert.equal((yield* save().pipe(Effect.flip)).message, archived);
+      yield* setShell(threadShell(project, { deletedAt: archivedAt }));
+      assert.equal(
+        (yield* service.setEnabled({ id, enabled: true }).pipe(Effect.flip)).message,
+        gone,
+      );
+      yield* setShell(null);
+      assert.equal(
+        (yield* service.setEnabled({ id, enabled: true }).pipe(Effect.flip)).message,
+        gone,
+      );
+      assert.equal((yield* save().pipe(Effect.flip)).message, gone);
+      assert.deepEqual(yield* stored, [false, destination, "Follow up"]);
+      // A paused task on a gone thread can still be edited, and unbinding repairs it.
+      yield* save({ enabled: false, title: "Paused" });
+      assert.deepEqual(yield* stored, [false, destination, "Paused"]);
+      yield* save({ threadId: null, threadMode: "new_thread" });
+      assert.deepEqual(yield* stored, [true, null, "Follow up"]);
+
+      // An enabled task whose thread was archived later keeps title edits, not a new schedule.
+      yield* setShell(threadShell(project));
+      yield* save();
+      yield* setShell(threadShell(project, { archivedAt }));
+      yield* save({ title: "Renamed" });
+      assert.deepEqual(yield* stored, [true, destination, "Renamed"]);
+      assert.equal(
+        (yield* save({ schedule: { type: "interval", everyMs: 120_000 } }).pipe(Effect.flip))
+          .message,
+        archived,
+      );
+      // An enabled task whose thread is gone is refused even for a title edit.
+      yield* setShell(null);
+      assert.equal((yield* save({ title: "Again" }).pipe(Effect.flip)).message, gone);
+      assert.deepEqual(yield* stored, [true, destination, "Renamed"]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("validates the destination the write actually enables when another save races it", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const project = ProjectId.make("project:test");
+    const live = ThreadId.make("thread:live");
+    const blocked = ThreadId.make("thread:provider-subagent");
+    const refusal =
+      "That thread does not accept scheduled runs, so this task would never run there. Pick another destination, or unbind the task so each run starts its own thread without this conversation, with a prompt that stands on its own.";
+    const shells = new Map<ThreadId, never>([
+      [live, threadShell(project)],
+      [
+        blocked,
+        threadShell(project, {
+          lineage: { relationshipToParent: "subagent" },
+          creationSource: "provider",
+        }),
+      ],
+    ]);
+    // A write armed here runs once, inside the next save's or switch's read-validate-write gap.
+    const midSave = yield* Ref.make<Effect.Effect<unknown> | null>(null);
+    const midSwitch = yield* Ref.make<Effect.Effect<unknown> | null>(null);
+    const runArmed = (armed: Ref.Ref<Effect.Effect<unknown> | null>) =>
+      Ref.getAndSet(armed, null).pipe(Effect.flatMap((write) => write ?? Effect.void));
+    const consumed = yield* Ref.make(0);
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            isNonGitProject: () => Effect.succeed(false),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: (threadId) =>
+              runArmed(midSwitch).pipe(Effect.as(shells.get(threadId) ?? null)),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({
+            consume: () => Ref.update(consumed, (count) => count + 1).pipe(Effect.as("secret")),
+          }),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => runArmed(midSave).pipe(Effect.as(false)),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    const rebind = (id: ScheduledTaskId, threadId: ThreadId, title?: string) =>
+      sql`UPDATE scheduled_tasks SET thread_id = ${threadId}, title = COALESCE(${title ?? null}, title) WHERE task_id = ${id}`.pipe(
+        Effect.orDie,
+      );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const save = (id: ScheduledTaskId, input: Partial<ScheduledTaskUpsertInput> = {}) =>
+        service.upsert({
+          id,
+          title: "Follow up",
+          prompt: "Check progress",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: project,
+          threadId: null,
+          threadMode: "fresh_session",
+          // A worktree strategy runs the project check that stands in for the racing write.
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          ...input,
+        });
+      const stored = (id: ScheduledTaskId) =>
+        service.list().pipe(
+          Effect.map(({ tasks }) => tasks.find((task) => task.id === id)),
+          Effect.map((task) => [task?.enabled, task?.threadId, task?.title]),
+        );
+
+      // A save that read no binding must not enable one another client set meanwhile.
+      const saved = ScheduledTaskId.make("task:race-save");
+      yield* save(saved, { enabled: false });
+      yield* Ref.set(midSave, rebind(saved, blocked));
+      assert.equal((yield* save(saved).pipe(Effect.flip)).message, refusal);
+      assert.deepEqual(yield* stored(saved), [false, blocked, "Follow up"]);
+
+      // A binding a first run or another client set to a live thread is kept, and the retried
+      // save reuses the one-use secret it already consumed.
+      const hooked = ScheduledTaskId.make("task:race-webhook");
+      yield* save(hooked, { enabled: false });
+      yield* Ref.set(midSave, rebind(hooked, live));
+      yield* save(hooked, {
+        schedule: {
+          type: "webhook",
+          signature: {
+            header: "x-signature",
+            encoding: "hex",
+            prefix: "",
+            secretRef: SecretRef.make("secret-ref:00000000000000000000000000000002"),
+          },
+        },
+      });
+      assert.deepEqual(yield* stored(hooked), [true, live, "Follow up"]);
+      assert.equal(yield* Ref.get(consumed), 1);
+
+      // A switch that checked one thread must not enable another, and reports what it wrote.
+      const switched = ScheduledTaskId.make("task:race-switch");
+      yield* save(switched, { enabled: false, threadId: live, threadMode: "continue" });
+      yield* Ref.set(midSwitch, rebind(switched, blocked));
+      assert.equal(
+        (yield* service.setEnabled({ id: switched, enabled: true }).pipe(Effect.flip)).message,
+        refusal,
+      );
+      assert.deepEqual(yield* stored(switched), [false, blocked, "Follow up"]);
+      yield* rebind(switched, live);
+      yield* Ref.set(midSwitch, rebind(switched, live, "Renamed elsewhere"));
+      const result = yield* service.setEnabled({ id: switched, enabled: true });
+      assert.deepEqual(
+        [result.task.enabled, result.task.threadId, result.task.title],
+        [true, live, "Renamed elsewhere"],
+      );
+      assert.deepEqual(yield* stored(switched), [true, live, "Renamed elsewhere"]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a run interrupted right after it reserves the task does not block the next run", () =>
   Effect.gen(function* () {
     const launches = yield* Ref.make(0);
