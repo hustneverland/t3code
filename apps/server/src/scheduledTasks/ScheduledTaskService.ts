@@ -207,24 +207,23 @@ export type WebhookTriggerResult =
 const webhookFilters = (filters: ReadonlyArray<ScheduledTaskWebhookFilter> | undefined) =>
   filters?.length ? { filters } : {};
 
-/** An unset field, or one set to nothing: `null`, `[]` or `{}` mean the same as omitting it. */
-const isEmptySetting = (entry: unknown) =>
-  entry === undefined ||
-  entry === null ||
-  (Array.isArray(entry) && entry.length === 0) ||
-  (typeof entry === "object" && !Array.isArray(entry) && Object.keys(entry).length === 0);
+/** Drops unset fields, bottom up: `null`, `[]` and `{}`, even once cleaned, mean the same as omitting it. */
+const canonicalValue = (value: unknown): unknown => {
+  if (value === null || value === undefined) return undefined;
+  if (Array.isArray(value)) {
+    const items = value.map((item) => canonicalValue(item) ?? null);
+    return items.length === 0 ? undefined : items;
+  }
+  if (typeof value !== "object") return value;
+  const entries = Object.entries(value)
+    .map(([key, field]) => [key, canonicalValue(field)] as const)
+    .filter(([, field]) => field !== undefined)
+    .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
+};
 
 /** JSON with sorted keys and without empty fields, so equal settings compare equal. */
-const canonicalJson = (value: unknown) =>
-  JSON.stringify(value, (_key, field: unknown) =>
-    field !== null && typeof field === "object" && !Array.isArray(field)
-      ? Object.fromEntries(
-          Object.entries(field)
-            .filter(([, entry]) => !isEmptySetting(entry))
-            .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-        )
-      : field,
-  );
+const canonicalJson = (value: unknown) => JSON.stringify(canonicalValue(value) ?? null);
 
 /** Whether two schedules fire on the same events; a webhook's filters and checks count too. */
 const isSameTrigger = (a: ScheduledTask["schedule"], b: ScheduledTask["schedule"]) =>

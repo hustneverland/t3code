@@ -1535,6 +1535,19 @@ it.effect("does not start a task on a thread that is gone or archived", () =>
         (yield* save({ schedule: { type: "webhook", filters: [] } }).pipe(Effect.flip)).message,
         archived,
       );
+      // Clearing a real replay key is a wider trigger too, even sent as an empty object.
+      yield* setShell(threadShell(project));
+      yield* save({ schedule: { type: "webhook", dedupe: { replayKey: "{{headers.x-id}}" } } });
+      yield* setShell(threadShell(project, { archivedAt }));
+      yield* save({
+        title: "Keyed",
+        schedule: { type: "webhook", dedupe: { replayKey: "{{headers.x-id}}" } },
+      });
+      assert.deepEqual(yield* stored, [true, destination, "Keyed"]);
+      assert.equal(
+        (yield* save({ schedule: { type: "webhook", dedupe: {} } }).pipe(Effect.flip)).message,
+        archived,
+      );
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
