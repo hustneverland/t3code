@@ -1523,6 +1523,14 @@ it.effect("does not start a task on a thread that is gone or archived", () =>
       yield* setShell(threadShell(project, { archivedAt }));
       yield* save({ title: "Hook", schedule: { type: "webhook" } });
       assert.deepEqual(yield* stored, [true, destination, "Hook"]);
+      // The web and mobile forms send empty settings for what they leave unset.
+      yield* save({
+        title: "Web",
+        schedule: { type: "webhook", signature: null, maxDeliveryAgeMinutes: null, dedupe: {} },
+      });
+      assert.deepEqual(yield* stored, [true, destination, "Web"]);
+      const hook = (yield* service.list()).tasks.find((task) => task.id === id)?.schedule;
+      assert.deepEqual(hook?.type === "webhook" ? hook.filters : undefined, pullRequests.filters);
       assert.equal(
         (yield* save({ schedule: { type: "webhook", filters: [] } }).pipe(Effect.flip)).message,
         archived,

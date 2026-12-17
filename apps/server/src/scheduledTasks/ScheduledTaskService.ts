@@ -207,13 +207,20 @@ export type WebhookTriggerResult =
 const webhookFilters = (filters: ReadonlyArray<ScheduledTaskWebhookFilter> | undefined) =>
   filters?.length ? { filters } : {};
 
+/** An unset field, or one set to nothing: `null`, `[]` or `{}` mean the same as omitting it. */
+const isEmptySetting = (entry: unknown) =>
+  entry === undefined ||
+  entry === null ||
+  (Array.isArray(entry) && entry.length === 0) ||
+  (typeof entry === "object" && !Array.isArray(entry) && Object.keys(entry).length === 0);
+
 /** JSON with sorted keys and without empty fields, so equal settings compare equal. */
 const canonicalJson = (value: unknown) =>
   JSON.stringify(value, (_key, field: unknown) =>
     field !== null && typeof field === "object" && !Array.isArray(field)
       ? Object.fromEntries(
           Object.entries(field)
-            .filter(([, entry]) => entry !== undefined && entry !== null)
+            .filter(([, entry]) => !isEmptySetting(entry))
             .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
         )
       : field,
@@ -1692,7 +1699,7 @@ export const layer = Layer.effect(
         if (saved !== null) return saved;
         if (attempt >= SAVE_ATTEMPTS) {
           return yield* taskError(
-            pinned.secrets.size > 0
+            [...pinned.secrets.values()].some((secret) => secret !== undefined)
               ? "The task changed while it was being saved. Try again with a new signing secret request; this one was used."
               : "The task changed while it was being saved. Try again.",
             { taskId: id },
