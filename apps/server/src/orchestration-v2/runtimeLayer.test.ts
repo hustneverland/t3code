@@ -2737,6 +2737,104 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("reads quiet settings once for dispatch and the schedule guard", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const dir = path.join(home, ".local", "state", "aheng");
+      const file = path.join(dir, "quiet-threads.json");
+      const threadId = ThreadId.make("quiet-shared-settings");
+      yield* fs.makeDirectory(dir, { recursive: true });
+      yield* fs.writeFileString(file, JSON.stringify({ threadIds: [threadId] }));
+      const reads = yield* Ref.make(0);
+      // Any read after the first sees a configuration that protects nothing, as if the file
+      // changed or failed to read during startup.
+      const layerCountingFileSystem = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.gen(function* () {
+          const real = yield* FileSystem.FileSystem;
+          return {
+            ...real,
+            readFileString: (target: string, encoding?: string) =>
+              target === file
+                ? Ref.updateAndGet(reads, (count) => count + 1).pipe(
+                    Effect.flatMap((count) =>
+                      count === 1
+                        ? real.readFileString(target, encoding)
+                        : Effect.succeed(JSON.stringify({ threadIds: [] })),
+                    ),
+                  )
+                : real.readFileString(target, encoding),
+          };
+        }),
+      );
+      const layer = Layer.mergeAll(
+        RuntimeLayer.layer,
+        RuntimeLayer.layerScheduledRunGuard,
+        layerProjectionReplayTest,
+        RuntimeLayer.layerEventSink,
+        ProjectStore.layer,
+        ProjectionStore.layer,
+        EffectOutbox.layer,
+        ThreadCommandExecutor.layer,
+      ).pipe(
+        Layer.provide(layerCountingFileSystem),
+        Layer.provide(McpSessionRegistryTestkit.layer),
+        Layer.provide(McpProviderSessions.layer),
+        Layer.provide(SqlitePersistence.layerMemory),
+        Layer.provide(layerCheckpointStoreTest),
+        Layer.provide(layerServerConfig),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(layerTestProviderInstanceRegistry),
+        Layer.provide(layerGitWorkflowTest),
+        Layer.provide(layerProjectServiceTest),
+        Layer.provide(layerPlatformTest),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const guard = yield* ScheduledTaskService.ScheduledRunGuard;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("quiet-shared-settings-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: ProjectId.make("quiet-shared-settings-project"),
+          title: "Quiet",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        const refused = yield* orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("quiet-shared-settings-run"),
+            threadId,
+            messageId: MessageId.make("quiet-shared-settings-run"),
+            createdBy: "user",
+            creationSource: "web",
+            text: "Scheduled check",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+            scheduledTaskId: ScheduledTaskId.make("quiet-shared-settings-task"),
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "OrchestratorCommandRejectedError");
+        const shell =
+          yield* (yield* ThreadManagementService.ThreadManagementService).getThreadShell(threadId);
+        assert.isTrue(shell !== null && (yield* guard(shell)));
+        assert.equal(yield* Ref.get(reads), 1);
+      }).pipe(
+        Effect.provide(Layer.fresh(layer)),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("answers an async question after its provider exits and commits the answer once", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

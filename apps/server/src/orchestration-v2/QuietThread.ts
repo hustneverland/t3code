@@ -12,6 +12,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
@@ -35,7 +36,7 @@ const profileSchema = Schema.Struct({
 const handoffProfile = Schema.is(profileSchema);
 const encodeTasks = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-export const loadSettings = Effect.fn("QuietThread.loadSettings")(function* () {
+const loadSettings = Effect.fn("QuietThread.loadSettings")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
@@ -77,7 +78,32 @@ export const loadSettings = Effect.fn("QuietThread.loadSettings")(function* () {
   );
 });
 
-export const loadHandoff = Effect.fn("QuietThread.loadHandoff")(function* () {
+type Settings = Effect.Success<ReturnType<typeof loadSettings>>;
+
+/** Settings read once at startup and shared, so dispatch and the schedule guard agree. */
+const StartupSettings = Context.Reference<{ readonly settings: Settings } | undefined>(
+  "t3/orchestration-v2/QuietThreadStartupSettings",
+  { defaultValue: () => undefined },
+);
+
+export const layerStartupSettings = Layer.effect(
+  StartupSettings,
+  loadSettings().pipe(Effect.map((settings) => ({ settings }))),
+);
+
+/** The shared startup settings, or a read of the file where none are provided. */
+export const startupSettings = Effect.fn("QuietThread.startupSettings")(function* () {
+  const shared = yield* StartupSettings;
+  return shared === undefined ? yield* loadSettings() : shared.settings;
+});
+
+/** The handoff profile from the shared startup read. */
+export const startupHandoff = Effect.fn("QuietThread.startupHandoff")(function* () {
+  return (yield* startupSettings())?.handoff;
+});
+
+/** A fresh read, for preferences that reload while the server runs. */
+const loadHandoff = Effect.fn("QuietThread.loadHandoff")(function* () {
   return (yield* loadSettings())?.handoff;
 });
 
@@ -138,10 +164,7 @@ export const isHandoffChild = Effect.fn("QuietThread.isHandoffChild")(function* 
  * settings read at startup, as the orchestrator's own checks are.
  */
 export const scheduledRunGuard =
-  (
-    settings: Effect.Success<ReturnType<typeof loadSettings>>,
-    projections: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
-  ) =>
+  (settings: Settings, projections: Pick<ProjectionStoreV2Shape, "getThreadRecords">) =>
   (thread: Pick<OrchestrationV2AppThread, "id" | "lineage" | "forkedFrom" | "linkOrigin">) =>
     settings === undefined
       ? Effect.succeed(false)

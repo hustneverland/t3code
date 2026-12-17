@@ -190,6 +190,7 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      QuietThread.layerStartupSettings,
       ThreadCommandExecutor.layer,
       layerContextHandoffServiceProvided,
       layerEventSink,
@@ -250,6 +251,7 @@ const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
 const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      QuietThread.layerStartupSettings,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,
       layerStores,
@@ -345,15 +347,16 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
-// Saving or enabling a task refuses a destination whose dispatch would refuse its runs.
-const layerScheduledRunGuard = Layer.effect(
+// Saving or enabling a task refuses a destination whose dispatch would refuse its runs. It shares
+// the orchestrator's startup read of the quiet settings, so the two never disagree.
+export const layerScheduledRunGuard = Layer.effect(
   ScheduledTaskService.ScheduledRunGuard,
   Effect.gen(function* () {
-    const settings = yield* QuietThread.loadSettings();
+    const settings = yield* QuietThread.startupSettings();
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     return QuietThread.scheduledRunGuard(settings, projections);
   }),
-).pipe(Layer.provide(ProjectionStore.layer));
+).pipe(Layer.provide(Layer.merge(ProjectionStore.layer, QuietThread.layerStartupSettings)));
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(

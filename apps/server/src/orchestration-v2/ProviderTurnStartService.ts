@@ -438,7 +438,7 @@ export const layer: Layer.Layer<
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-    const startupProfile = yield* QuietThread.loadHandoff();
+    const startupProfile = yield* QuietThread.startupHandoff();
     const home = yield* HostProcess.HomeDirectory;
     const serverConfig = yield* ServerConfig.ServerConfig;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
