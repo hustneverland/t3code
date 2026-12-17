@@ -19,7 +19,7 @@ export function useThreadRowLayout() {
       : EMPTY_LAYOUT,
   );
   // The thread list does not track terminals, so the item never takes a line here.
-  return useMemo(
+  const rowLayout = useMemo(
     () =>
       withoutSidebarRowItem(
         resolveSidebarRowLayout(stored, MOBILE_DEFAULT_STORED_LAYOUT),
@@ -27,4 +27,5 @@ export function useThreadRowLayout() {
       ),
     [stored],
   );
+  return { rowLayout, compactWorkingCopies: Object.keys(stored).length === 0 };
 }

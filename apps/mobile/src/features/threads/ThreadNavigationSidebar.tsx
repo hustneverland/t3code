@@ -143,7 +143,7 @@ export function ThreadNavigationSidebar(props: ThreadNavigationSidebarProps) {
 
 function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const gt = useGT();
-  const rowLayout = useThreadRowLayout();
+  const { rowLayout, compactWorkingCopies } = useThreadRowLayout();
   const messages = useMessages();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const { themeVariables: materialTheme } = useAppearancePreferences();
@@ -424,6 +424,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     threadSearchMatchByKey,
     workingShelfEnabled,
     rowLayout,
+    compactWorkingCopies,
   };
   useThreadJumpShortcuts(listItems, handleSelectThread, props.onOpenPendingTask);
   const sidebarItemsAreEqual = (previous: SidebarListItem, item: SidebarListItem): boolean => {
@@ -493,6 +494,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         return (
           <ThreadListV2Row
             rowLayout={rowLayout}
+            compactWorkingCopy={compactWorkingCopies && item.item.workingCopy === true}
             onNewThreadOnBranch={props.onNewThreadOnBranch}
             thread={thread}
             variant={item.item.variant}

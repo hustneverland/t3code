@@ -29,7 +29,7 @@ import { ThreadListV2WaitingShelfHeader } from "./thread-list-v2-items";
 import type {
   ThreadListV2ApprovalCardListItem,
   ThreadListV2DecisionRequestListItem,
-  ThreadListV2InboxFoldListItem,
+  ThreadListV2InboxFold,
   ThreadListV2InboxListItem,
   ThreadListV2InboxReferenceListItem,
 } from "./threadListV2";
@@ -40,8 +40,6 @@ const DINGTALK_URL = "dingtalk://dingtalkclient/";
 
 const TAG_TONES = {
   red: ["bg-danger", "text-danger-foreground"],
-  blue: ["bg-primary/10", "text-primary-text"],
-  green: ["bg-adaptive-emerald-500-a12-a16", "text-adaptive-emerald-700-300"],
   amber: ["bg-warning", "text-warning-foreground"],
 } as const;
 
@@ -59,9 +57,7 @@ function InboxTag(props: { readonly tone: keyof typeof TAG_TONES; readonly label
   const [background, foreground] = TAG_TONES[props.tone];
   return (
     <View className={cn("min-w-0 shrink rounded px-1.5 py-0.5", background)}>
-      <Text className={cn("text-xs font-t3-bold", foreground)} numberOfLines={1}>
-        {props.label}
-      </Text>
+      <Text className={cn("text-sm font-t3-medium", foreground)}>{props.label}</Text>
     </View>
   );
 }
@@ -72,7 +68,6 @@ const BUTTON_TONES = {
   danger: ["border-danger-border bg-danger", "text-danger-foreground"],
 } as const;
 
-/** A card action sized for a thumb: 40pt tall, as wide as its label. */
 function CardButton(props: {
   readonly label: string;
   readonly tone?: keyof typeof BUTTON_TONES;
@@ -88,12 +83,12 @@ function CardButton(props: {
       disabled={props.disabled}
       onPress={props.onPress}
       className={cn(
-        "min-h-10 items-center justify-center rounded-lg border px-3.5 active:opacity-70",
+        "min-h-[44px] max-w-full items-center justify-center rounded-[10px] border px-3 py-2 active:opacity-70",
         container,
         props.disabled === true && "opacity-50",
       )}
     >
-      <Text className={cn("text-sm font-t3-medium", label)} numberOfLines={1}>
+      <Text className={cn("text-center text-[15px] leading-[21px] font-t3-medium", label)}>
         {props.label}
       </Text>
     </Pressable>
@@ -104,10 +99,8 @@ function InboxCard(props: { readonly pane: Pane; readonly children: ReactNode })
   return (
     <View
       className={cn(
-        "mt-2 gap-1.5 rounded-[14px] border px-3.5 py-3",
-        props.pane === "sidebar"
-          ? "mx-1 border-drawer-border bg-card"
-          : "mx-4 border-border bg-card",
+        "mb-2 gap-2.5 rounded-[14px] border border-warning-border bg-warning p-4",
+        props.pane === "sidebar" ? "mx-1" : "mx-4",
       )}
     >
       {props.children}
@@ -152,29 +145,38 @@ function DecisionRequestCard(props: {
         accessibilityRole="button"
         accessibilityLabel={`${item.tagLabel}, ${request.title}`}
         accessibilityState={{ expanded }}
-        className="gap-1.5 active:opacity-70"
+        className="gap-2 active:opacity-70"
         onPress={() => toggleDecisionCardExpanded(item.key)}
       >
         <View className="flex-row items-center gap-2">
-          <InboxTag tone={item.tier === "red" ? "red" : "blue"} label={item.tagLabel} />
-          <Text className="ml-auto shrink-0 text-xs tabular-nums text-foreground-tertiary">
+          <InboxTag tone={item.tier === "red" ? "red" : "amber"} label={item.tagLabel} />
+          <Text className="ml-auto max-w-[50%] text-sm tabular-nums text-foreground/75">
             {item.waitedLabel}
           </Text>
+          {request.reason.length > 0 || request.options.length > 0 ? (
+            <SymbolView
+              name="chevron.down"
+              size={14}
+              tintColorClassName="accent-foreground-muted"
+              type="monochrome"
+              style={{ transform: [{ rotate: expanded ? "180deg" : "0deg" }] }}
+            />
+          ) : null}
         </View>
-        <Text className="text-base font-t3-medium">{request.title}</Text>
-        <Text className="text-sm text-foreground-muted">
+        <Text className="text-lg leading-[26px] font-t3-bold">{request.title}</Text>
+        <Text className="text-base text-foreground/85">
           {gt`Recommendation: ${{ text: request.recommendation }}`}
         </Text>
         {expanded ? (
           <>
             {request.reason.length > 0 ? (
-              <Text className="text-sm text-foreground-muted">
+              <Text className="text-base text-foreground/85">
                 {gt`Why only you: ${{ text: request.reason }}`}
               </Text>
             ) : null}
             {keyedLabels(request.options).map((option) => (
               // Options are read-only here; the user answers in words or takes the recommendation.
-              <Text key={option.key} className="text-sm text-foreground-muted">
+              <Text key={option.key} className="text-base text-foreground/85">
                 {`· ${option.label}`}
               </Text>
             ))}
@@ -226,7 +228,7 @@ function DecisionRequestCard(props: {
             key={item.key}
             autoFocus
             accessibilityLabel={gt`Reply to this request`}
-            className="min-h-10 flex-1 rounded-lg py-2 text-sm"
+            className="min-h-[44px] flex-1 rounded-lg py-2 text-base"
             defaultValue={draft}
             placeholder={gt`Reply to this request`}
             returnKeyType="send"
@@ -285,22 +287,18 @@ function ApprovalCard(props: {
       <View className="flex-row">
         <InboxTag tone="red" label={item.tagLabel} />
       </View>
-      <Text className="text-base font-t3-medium" numberOfLines={3}>
-        {card.title}
-      </Text>
+      <Text className="text-lg leading-[26px] font-t3-bold">{card.title}</Text>
       {card.summary.length > 0 ? (
-        <Text className="text-sm text-foreground-muted" numberOfLines={3}>
-          {card.summary}
-        </Text>
+        <Text className="text-base text-foreground/85">{card.summary}</Text>
       ) : null}
       {item.recommendation === null ? null : (
-        <Text className="text-sm text-foreground-muted" numberOfLines={3}>
+        <Text className="text-base text-foreground/85">
           {gt`Recommendation: ${{ text: item.recommendation }}`}
         </Text>
       )}
       {/* Plain lines: a card is decided in DingTalk, so its options are not buttons here. */}
       {card.options.map((option) => (
-        <Text key={option.key} className="text-sm text-foreground-muted" numberOfLines={2}>
+        <Text key={option.key} className="text-base text-foreground/85">
           {`· ${option.label}`}
         </Text>
       ))}
@@ -310,7 +308,7 @@ function ApprovalCard(props: {
             key={source.key}
             className="max-w-full rounded bg-adaptive-neutral-500-a10-a16 px-1.5 py-0.5"
           >
-            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            <Text className="text-sm text-foreground/75" numberOfLines={1}>
               {source.label}
             </Text>
           </View>
@@ -335,10 +333,8 @@ function InboxLine(props: { readonly pane: Pane; readonly label: string }) {
   return (
     <Text
       className={cn(
-        "mt-3 text-xs",
-        props.pane === "sidebar"
-          ? "px-3 text-drawer-foreground-muted"
-          : "px-5 text-foreground-tertiary",
+        "py-2 text-[15px] leading-[21px] text-warning-foreground",
+        props.pane === "sidebar" ? "px-3" : "px-5",
       )}
     >
       {props.label}
@@ -346,8 +342,8 @@ function InboxLine(props: { readonly pane: Pane; readonly label: string }) {
   );
 }
 
-function InboxFoldRow(props: {
-  readonly item: ThreadListV2InboxFoldListItem;
+function InboxFoldButton(props: {
+  readonly item: ThreadListV2InboxFold;
   readonly pane: Pane;
   readonly onToggle: () => void;
 }) {
@@ -378,35 +374,26 @@ function InboxFoldRow(props: {
       accessibilityState={{ disabled: item.disabled, expanded: item.expanded }}
       disabled={item.disabled}
       onPress={props.onToggle}
-      className={cn(
-        "mt-2 min-h-11 flex-row items-center gap-2",
-        props.pane === "sidebar" ? "px-3" : "px-5",
-      )}
-      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+      className="min-h-[48px] max-w-full flex-row items-center gap-1.5 py-2 active:opacity-60"
     >
-      <InboxTag tone={answered ? "green" : "amber"} label={tag} />
-      {summary === null ? null : (
-        <Text
-          className={cn(
-            "min-w-0 flex-1 text-xs",
-            props.pane === "sidebar" ? "text-drawer-foreground-muted" : "text-foreground-muted",
-          )}
-          numberOfLines={1}
-        >
-          {summary}
-        </Text>
-      )}
-      <View className="ml-auto">
-        <SymbolView
-          name="chevron.down"
-          size={10}
-          tintColorClassName={
-            props.pane === "sidebar" ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
-          }
-          type="monochrome"
-          style={{ transform: [{ rotate: item.expanded ? "180deg" : "0deg" }] }}
-        />
-      </View>
+      <Text
+        className={cn(
+          "min-w-0 shrink text-[15px] leading-[21px] font-t3-medium",
+          props.pane === "sidebar" && "text-drawer-foreground",
+          !answered && "text-warning-foreground",
+        )}
+      >
+        {tag}
+      </Text>
+      <SymbolView
+        name="chevron.down"
+        size={14}
+        tintColorClassName={
+          props.pane === "sidebar" ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
+        }
+        type="monochrome"
+        style={{ transform: [{ rotate: item.expanded ? "180deg" : "0deg" }] }}
+      />
     </Pressable>
   );
 }
@@ -424,23 +411,26 @@ function InboxReferenceRow(props: {
       accessibilityRole="button"
       accessibilityLabel={`${title}, ${item.detail}`}
       onPress={() => props.onSelectThread(item.thread)}
-      className={cn("min-h-11 flex-row items-center gap-2", sidebar ? "px-3" : "px-5")}
+      className={cn("min-h-[48px] flex-row items-center gap-2", sidebar ? "px-3" : "px-5")}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
       <Text
-        className={cn("min-w-0 flex-1 text-sm", sidebar ? "text-drawer-foreground" : undefined)}
+        className={cn(
+          "min-w-0 flex-1 text-[15px] leading-[21px]",
+          sidebar ? "text-drawer-foreground" : undefined,
+        )}
         numberOfLines={1}
       >
         {title}
       </Text>
       <Text
         className={cn(
-          "max-w-[55%] shrink-0 text-xs tabular-nums",
+          "max-w-[55%] shrink-0 text-sm tabular-nums",
           item.kind === "problems"
             ? "text-warning-foreground"
             : sidebar
               ? "text-drawer-foreground-muted"
-              : "text-foreground-tertiary",
+              : "text-foreground-muted",
         )}
         numberOfLines={1}
       >
@@ -448,7 +438,7 @@ function InboxReferenceRow(props: {
       </Text>
       <SymbolView
         name="chevron.right"
-        size={10}
+        size={14}
         tintColorClassName={sidebar ? "accent-drawer-foreground-muted" : "accent-foreground-muted"}
         type="monochrome"
       />
@@ -468,7 +458,6 @@ export function ThreadListV2InboxRow(props: {
   /** Scrolls the row clear of the keyboard once its reply input has focus. */
   readonly onRevealItem: (item: ThreadListV2InboxListItem) => void;
 }) {
-  const gt = useGT();
   const { item } = props;
   const pane = props.pane ?? "screen";
   switch (item.type) {
@@ -482,8 +471,6 @@ export function ThreadListV2InboxRow(props: {
           pane={pane}
         />
       );
-    case "v2-waiting-empty":
-      return <InboxLine pane={pane} label={gt`Nothing is waiting on you`} />;
     case "v2-decision-request":
       return (
         <DecisionRequestCard
@@ -497,16 +484,51 @@ export function ThreadListV2InboxRow(props: {
       return <ApprovalCard item={item} pane={pane} onOpenThread={props.onOpenThread} />;
     case "v2-center-sync":
       return <InboxLine pane={pane} label={item.label} />;
-    case "v2-inbox-fold":
+    case "v2-inbox-fold": {
+      const problems = item.folds.find((fold) => fold.kind === "problems");
       return (
-        <InboxFoldRow
-          item={item}
-          pane={pane}
-          onToggle={
-            item.kind === "answered" ? props.onToggleAnsweredShelf : props.onToggleProblemsShelf
-          }
-        />
+        <View
+          className={cn(
+            "border-b",
+            pane === "sidebar" ? "mx-3 border-drawer-border" : "mx-5 border-border-subtle",
+          )}
+        >
+          <View className="flex-row flex-wrap items-center gap-x-6">
+            {item.folds.map((fold) => (
+              <InboxFoldButton
+                key={fold.kind}
+                item={fold}
+                pane={pane}
+                onToggle={
+                  fold.kind === "answered"
+                    ? props.onToggleAnsweredShelf
+                    : props.onToggleProblemsShelf
+                }
+              />
+            ))}
+          </View>
+          {problems?.summary && !problems.expanded ? (
+            <Pressable
+              accessible={false}
+              importantForAccessibility="no-hide-descendants"
+              disabled={problems.disabled}
+              onPress={props.onToggleProblemsShelf}
+              className="pb-3 active:opacity-60"
+            >
+              <Text
+                className={cn(
+                  "text-[15px] leading-[21px]",
+                  pane === "sidebar" ? "text-drawer-foreground" : "text-foreground/85",
+                )}
+                numberOfLines={2}
+              >
+                {problems.summary}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
       );
+    }
     case "v2-inbox-reference":
       return <InboxReferenceRow item={item} pane={pane} onSelectThread={props.onSelectThread} />;
   }

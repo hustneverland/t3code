@@ -109,6 +109,7 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
   resolveSidebarRowLines,
+  WORKING_COPY_ROW_LAYOUT,
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
@@ -374,100 +375,59 @@ const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
   },
 ];
 
-function ThreadListV2Section(props: {
-  readonly label: string;
-  readonly pane?: "screen" | "sidebar";
-  readonly tone?: "default" | "attention" | "owner" | "snoozed" | "waiting" | "working";
-  /** Short notes after the label, such as how many owners wait on the user. */
-  readonly notes?: ReactNode;
-  readonly disclosure?: {
-    readonly expanded: boolean;
-    readonly disabled?: boolean;
-    readonly onToggle: () => void;
+function ThreadListV2Section(
+  props: ThreadListV2ShelfHeaderProps & {
+    readonly label: string;
+    readonly tone: keyof typeof SHELF_COPY | "waiting";
+    readonly notes?: ReactNode;
     readonly accessibilityLabel: string;
     readonly accessibilityHint: string;
-  };
-}) {
-  const attention = props.tone === "attention";
-  const waiting = props.tone === "waiting";
-  const snoozed = props.tone === "snoozed";
-  const working = props.tone === "working" || props.tone === "owner";
-  const sidebarPane = props.pane === "sidebar";
-  const className = cn(
-    "mb-1.5 mt-4 flex-row items-center gap-2.5",
-    props.pane === "sidebar" ? "px-3" : "px-5",
-  );
-  const content = (
-    <>
+  },
+) {
+  const sidebar = props.pane === "sidebar";
+  const quiet = props.tone === "snoozed" || props.tone === "settled";
+  const waiting = props.tone === "waiting" || props.tone === "attention";
+  const working = props.tone === "working";
+  const accent = waiting ? "text-warning-foreground" : working ? "text-primary-text" : undefined;
+  const muted = sidebar ? "text-drawer-foreground-muted" : "text-foreground-muted";
+  return (
+    <Pressable
+      accessibilityHint={props.accessibilityHint}
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: props.disabled, expanded: props.expanded }}
+      className={cn(
+        "min-h-[48px] flex-row items-center gap-2.5 py-2 active:opacity-60",
+        sidebar ? "mx-3 border-drawer-border" : "mx-5 border-border-subtle",
+        !props.expanded && !quiet && "border-b",
+      )}
+      disabled={props.disabled}
+      onPress={props.onToggle}
+    >
       <Text
         className={cn(
-          "text-xs font-t3-medium",
-          waiting
-            ? "text-danger-foreground"
-            : attention
-              ? "text-warning-foreground"
-              : sidebarPane
-                ? "text-drawer-foreground-muted"
-                : working
-                  ? "text-primary-text"
-                  : snoozed
-                    ? "text-foreground-secondary"
-                    : "text-foreground-tertiary",
+          "min-w-0 shrink",
+          waiting || working ? "text-[17px] leading-[24px]" : "text-base",
+          quiet ? "font-t3-medium" : "font-t3-bold",
+          sidebar && "text-drawer-foreground",
+          quiet && muted,
+          accent,
         )}
       >
         {props.label}
       </Text>
       {props.notes}
-      <View
-        className={cn(
-          "h-px flex-1",
-          waiting
-            ? "bg-danger-border"
-            : attention
-              ? "bg-warning-border"
-              : snoozed || (working && !sidebarPane)
-                ? "bg-primary/20"
-                : sidebarPane
-                  ? "bg-drawer-border"
-                  : "bg-border",
-        )}
+      <Text className={cn("ml-auto shrink-0 text-sm tabular-nums", accent ?? muted)}>
+        {props.count}
+      </Text>
+      <SymbolView
+        name="chevron.down"
+        size={14}
+        tintColorClassName={sidebar ? "accent-drawer-foreground-muted" : "accent-foreground-muted"}
+        type="monochrome"
+        style={{ transform: [{ rotate: props.expanded ? "180deg" : "0deg" }] }}
       />
-      {props.disclosure ? (
-        <SymbolView
-          name="chevron.down"
-          size={10}
-          tintColorClassName={
-            sidebarPane
-              ? "accent-drawer-foreground-muted"
-              : snoozed
-                ? "accent-icon-muted"
-                : "accent-foreground-muted"
-          }
-          type="monochrome"
-          style={{ transform: [{ rotate: props.disclosure.expanded ? "180deg" : "0deg" }] }}
-        />
-      ) : null}
-    </>
-  );
-
-  return props.disclosure ? (
-    <Pressable
-      accessibilityHint={props.disclosure.accessibilityHint}
-      accessibilityLabel={props.disclosure.accessibilityLabel}
-      accessibilityRole="button"
-      accessibilityState={{
-        disabled: props.disclosure.disabled,
-        expanded: props.disclosure.expanded,
-      }}
-      className={className}
-      disabled={props.disclosure.disabled}
-      onPress={props.disclosure.onToggle}
-      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-    >
-      {content}
     </Pressable>
-  ) : (
-    <View className={className}>{content}</View>
   );
 }
 
@@ -475,7 +435,16 @@ export const ThreadListV2SectionDivider = memo(function ThreadListV2SectionDivid
   readonly label: string;
   readonly pane?: "screen" | "sidebar";
 }) {
-  return <ThreadListV2Section {...props} />;
+  return (
+    <Text
+      className={cn(
+        "mb-1.5 mt-4 text-base font-t3-medium",
+        props.pane === "sidebar" ? "px-3 text-drawer-foreground" : "px-5",
+      )}
+    >
+      {props.label}
+    </Text>
+  );
 });
 
 type ThreadListV2ShelfHeaderProps = {
@@ -583,28 +552,20 @@ const SHELF_COPY = {
 } as const;
 
 function ThreadListV2ShelfHeader(
-  props: ThreadListV2ShelfHeaderProps & { readonly kind: keyof typeof SHELF_COPY },
+  props: ThreadListV2ShelfHeaderProps & {
+    readonly kind: keyof typeof SHELF_COPY;
+    readonly notes?: ReactNode;
+  },
 ) {
-  const gt = useGT();
   const m = useMessages();
   const copy = SHELF_COPY[props.kind];
-  const label = m(copy.label);
   return (
     <ThreadListV2Section
-      label={props.expanded ? label : gt`${{ label }} (${{ count: props.count }})`}
-      pane={props.pane}
-      tone={
-        props.kind === "settled" || props.kind === "pinned" || props.kind === "recent"
-          ? "default"
-          : props.kind
-      }
-      disclosure={{
-        expanded: props.expanded,
-        disabled: props.disabled,
-        onToggle: props.onToggle,
-        accessibilityLabel: m(copy.count({ count: props.count })),
-        accessibilityHint: m(props.expanded ? copy.collapse : copy.expand),
-      }}
+      {...props}
+      label={m(copy.label)}
+      tone={props.kind}
+      accessibilityLabel={m(copy.count({ count: props.count }))}
+      accessibilityHint={m(props.expanded ? copy.collapse : copy.expand)}
     />
   );
 }
@@ -620,57 +581,36 @@ export const ThreadListV2WaitingShelfHeader = memo(function ThreadListV2WaitingS
   props: ThreadListV2ShelfHeaderProps,
 ) {
   const gt = useGT();
-  const label = gt`Waiting on you · ${{ count: props.count }}`;
   return (
     <ThreadListV2Section
-      label={label}
-      pane={props.pane}
+      {...props}
+      label={gt`Waiting on you`}
       tone="waiting"
-      disclosure={{
-        expanded: props.expanded,
-        disabled: props.disabled,
-        onToggle: props.onToggle,
-        accessibilityLabel: label,
-        accessibilityHint: props.expanded
-          ? gt`Collapses what is waiting on you.`
-          : gt`Expands what is waiting on you.`,
-      }}
+      accessibilityLabel={gt`Waiting on you · ${{ count: props.count }}`}
+      accessibilityHint={
+        props.expanded ? gt`Collapses what is waiting on you.` : gt`Expands what is waiting on you.`
+      }
     />
   );
 });
 
-/** Always shows its count, plus how many owners wait on the user. */
 export const ThreadListV2OwnerShelfHeader = memo(function ThreadListV2OwnerShelfHeader(
   props: ThreadListV2ShelfHeaderProps & {
     readonly awaitingCount: number;
   },
 ) {
   const gt = useGT();
-  const m = useMessages();
-  const copy = SHELF_COPY.owner;
-  const label = m(copy.label);
   return (
-    <ThreadListV2Section
-      label={gt`${{ label }} (${{ count: props.count }})`}
-      pane={props.pane}
-      tone="owner"
+    <ThreadListV2ShelfHeader
+      {...props}
+      kind="owner"
       notes={
         props.awaitingCount > 0 ? (
-          <Text
-            className="flex-shrink text-xs font-t3-medium text-warning-foreground"
-            numberOfLines={1}
-          >
+          <Text className="shrink text-sm font-t3-medium text-warning-foreground" numberOfLines={1}>
             {gt`${{ count: props.awaitingCount }} waiting on you`}
           </Text>
         ) : null
       }
-      disclosure={{
-        expanded: props.expanded,
-        disabled: props.disabled,
-        onToggle: props.onToggle,
-        accessibilityLabel: m(copy.count({ count: props.count })),
-        accessibilityHint: m(props.expanded ? copy.collapse : copy.expand),
-      }}
     />
   );
 });
@@ -1110,6 +1050,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly rowLayout: SidebarRowLayout;
+  readonly compactWorkingCopy?: boolean;
   readonly pane?: "screen" | "sidebar";
   readonly showTrailingDivider?: boolean;
   readonly selected?: boolean;
@@ -1792,7 +1733,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const owner = props.owner ?? null;
   const belowTitle = threadListV2BelowTitle({
-    owner: owner !== null,
+    owner: owner !== null && !props.compactWorkingCopy,
     searchMatch: props.searchMatch !== undefined,
   });
   const rowItemContent: ThreadRowItemContent = {
@@ -1848,7 +1789,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
-      layout={rowLayout}
+      layout={props.compactWorkingCopy ? WORKING_COPY_ROW_LAYOUT : rowLayout}
       error={
         showsError
           ? {

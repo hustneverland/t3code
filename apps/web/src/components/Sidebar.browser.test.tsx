@@ -388,7 +388,7 @@ it("collapses Pinned and Recent from their headers, keeps the open thread, and r
   await expect.element(screen.getByText("Second pinned task")).toBeInTheDocument();
 });
 
-it("lists owner threads on their own shelf below Needs attention, in Chinese", async () => {
+it("lists owner threads between Pinned and Recent, in Chinese", async () => {
   // Needs attention is the list with the unified inbox turned off.
   using stack = new DisposableStack();
   const previousSettings = getClientSettings();
@@ -460,9 +460,9 @@ it("lists owner threads on their own shelf below Needs attention, in Chinese", a
 
   const follows = (first: Element, second: Element) =>
     Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
-  expect(follows(attentionHeader.element(), ownerHeader.element())).toBe(true);
-  expect(follows(ownerHeader.element(), workingHeader.element())).toBe(true);
+  expect(follows(attentionHeader.element(), workingHeader.element())).toBe(true);
   expect(follows(workingHeader.element(), pinnedHeader.element())).toBe(true);
+  expect(follows(pinnedHeader.element(), ownerHeader.element())).toBe(true);
 
   // Waiting on the user, then the missed check-in, then newest activity.
   const ownerRows = [...document.querySelectorAll('[data-sidebar-parent="shelf:owner"]')];
@@ -480,7 +480,7 @@ it("lists owner threads on their own shelf below Needs attention, in Chinese", a
   expect(ownerRows[4]?.textContent).toContain("财务");
   // Owners show only on their shelf: no snoozed or pinned copy, and look-alike titles stay out.
   expect(document.querySelector('[data-testid="sidebar-snoozed-header"]')).toBeNull();
-  expect(follows(ownerRows[4]!, pinnedHeader.element())).toBe(true);
+  expect(follows(ownerRows[4]!, screen.getByTestId("sidebar-pinned-divider").element())).toBe(true);
   await expect.element(screen.getByText("和负责人确认排期")).toBeVisible();
   expect(ownerRows.some((row) => row.textContent?.includes("和负责人确认排期") === true)).toBe(
     false,

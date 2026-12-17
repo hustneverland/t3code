@@ -781,12 +781,6 @@ export interface ThreadListV2WaitingShelfListItem {
   readonly disabled: boolean;
 }
 
-/** The whole "Waiting on you" section while nothing waits. */
-export interface ThreadListV2WaitingEmptyListItem {
-  readonly type: "v2-waiting-empty";
-  readonly key: "v2-waiting-empty";
-}
-
 /** A decision an agent asks for without stopping; its labels are resolved so a tick that changes none keeps the card. */
 export interface ThreadListV2DecisionRequestListItem {
   readonly type: "v2-decision-request";
@@ -817,13 +811,16 @@ export interface ThreadListV2CenterSyncListItem {
   readonly label: string;
 }
 
-/** The one-line "Answered N" or "Problems N" row; it folds the reference rows under it. */
 export interface ThreadListV2InboxFoldListItem {
   readonly type: "v2-inbox-fold";
-  readonly key: "v2-inbox-fold:answered" | "v2-inbox-fold:problems";
+  readonly key: "v2-inbox-fold";
+  readonly folds: ReadonlyArray<ThreadListV2InboxFold>;
+}
+
+export interface ThreadListV2InboxFold {
   readonly kind: "answered" | "problems";
   readonly count: number;
-  /** What the first problem is, shown beside the count. */
+  /** Summary of the first problem while the list is folded. */
   readonly summary: string | null;
   readonly expanded: boolean;
   readonly disabled: boolean;
@@ -840,7 +837,6 @@ export interface ThreadListV2InboxReferenceListItem {
 
 export type ThreadListV2InboxListItem =
   | ThreadListV2WaitingShelfListItem
-  | ThreadListV2WaitingEmptyListItem
   | ThreadListV2DecisionRequestListItem
   | ThreadListV2ApprovalCardListItem
   | ThreadListV2CenterSyncListItem
@@ -864,7 +860,6 @@ export function isThreadListV2InboxListItem(value: {
 }): value is ThreadListV2InboxListItem {
   return (
     value.type === "v2-waiting-shelf" ||
-    value.type === "v2-waiting-empty" ||
     value.type === "v2-decision-request" ||
     value.type === "v2-approval-card" ||
     value.type === "v2-center-sync" ||
@@ -934,8 +929,6 @@ export function threadListV2ListItemsAreEqual(
         previous.expanded === item.expanded &&
         previous.disabled === item.disabled
       );
-    case "v2-waiting-empty":
-      return previous.type === "v2-waiting-empty";
     // A snapshot rebuilds every request and card, so these compare what the card shows.
     case "v2-decision-request":
       return (
@@ -971,11 +964,17 @@ export function threadListV2ListItemsAreEqual(
     case "v2-inbox-fold":
       return (
         previous.type === "v2-inbox-fold" &&
-        previous.kind === item.kind &&
-        previous.count === item.count &&
-        previous.summary === item.summary &&
-        previous.expanded === item.expanded &&
-        previous.disabled === item.disabled
+        previous.folds.length === item.folds.length &&
+        previous.folds.every((fold, index) => {
+          const next = item.folds[index];
+          return (
+            next?.kind === fold.kind &&
+            next.count === fold.count &&
+            next.summary === fold.summary &&
+            next.expanded === fold.expanded &&
+            next.disabled === fold.disabled
+          );
+        })
       );
     case "v2-inbox-reference":
       return (
@@ -1295,12 +1294,11 @@ export function buildThreadListV2ListItems(input: {
   const result: ThreadListV2ListItem[] = [...pendingItems];
   const shelfDisabled = input.shelfPreferencesLoading === true;
   const inbox = input.inbox ?? null;
-  const inboxItems: ThreadListV2ListItem[] = [];
   if (inbox !== null) {
     const labelNowMs =
       input.snoozeLabelNow === undefined ? Date.now() : Date.parse(input.snoozeLabelNow);
     if (inbox.waitingCount > 0) {
-      inboxItems.push({
+      result.push({
         type: "v2-waiting-shelf",
         key: "v2-waiting-shelf",
         count: inbox.waitingCount,
@@ -1310,9 +1308,9 @@ export function buildThreadListV2ListItems(input: {
     }
     for (const entry of inbox.waiting) {
       if (entry.kind === "thread") {
-        inboxItems.push(toThreadRow(entry.item));
+        result.push(toThreadRow(entry.item));
       } else if (entry.kind === "decision-request") {
-        inboxItems.push({
+        result.push({
           type: "v2-decision-request",
           key: `v2-${entry.key}`,
           environmentId: entry.environmentId,
@@ -1324,7 +1322,7 @@ export function buildThreadListV2ListItems(input: {
           ),
         });
       } else {
-        inboxItems.push({
+        result.push({
           type: "v2-approval-card",
           key: `v2-${entry.key}`,
           environmentId: entry.environmentId,
@@ -1348,7 +1346,7 @@ export function buildThreadListV2ListItems(input: {
       (inbox.centerUnavailable || inbox.centerSyncedAt !== null) &&
       (input.waitingShelfExpanded !== false || inbox.waitingCount === 0)
     ) {
-      inboxItems.push({
+      result.push({
         type: "v2-center-sync",
         key: "v2-center-sync",
         label:
@@ -1359,36 +1357,40 @@ export function buildThreadListV2ListItems(input: {
               ),
       });
     }
-    for (const kind of ["answered", "problems"] as const) {
+    const folds: ThreadListV2InboxFold[] = [];
+    const referenceRows: ThreadListV2InboxReferenceListItem[] = [];
+    for (const kind of ["problems", "answered"] as const) {
       const references = inbox[kind];
-      if (references.length === 0) continue;
+      const first = references[0];
+      if (!first) continue;
       const expanded =
         (kind === "answered" ? input.answeredShelfExpanded : input.problemsShelfExpanded) === true;
-      const details = references.map((reference) =>
-        inboxReferenceDetail(reference, kind, labelNowMs, resolve),
-      );
-      inboxItems.push({
-        type: "v2-inbox-fold",
-        key: `v2-inbox-fold:${kind}`,
+      const detail = (reference: ThreadListV2InboxReference) =>
+        inboxReferenceDetail(reference, kind, labelNowMs, resolve);
+      folds.push({
         kind,
         count: references.length,
         summary:
           kind === "problems"
-            ? `${parseOwnerTitle(references[0]!.thread.title)?.name || references[0]!.thread.title} · ${details[0]}`
+            ? `${parseOwnerTitle(first.thread.title)?.name || first.thread.title} · ${detail(first)}`
             : null,
         expanded,
         disabled: shelfDisabled,
       });
       if (!expanded) continue;
-      references.forEach(({ thread }, index) => {
-        inboxItems.push({
+      for (const reference of references) {
+        const { thread } = reference;
+        referenceRows.push({
           type: "v2-inbox-reference",
           key: `v2-inbox-reference:${kind}:${thread.environmentId}:${thread.id}`,
           kind,
           thread,
-          detail: details[index] ?? "",
+          detail: detail(reference),
         });
-      });
+      }
+    }
+    if (folds.length > 0) {
+      result.push({ type: "v2-inbox-fold", key: "v2-inbox-fold", folds }, ...referenceRows);
     }
   }
   const hasAttentionShelf = attentionShelfHeaderIndex !== null && attentionCount > 0;
@@ -1409,18 +1411,44 @@ export function buildThreadListV2ListItems(input: {
     });
     result.push(...threadItems.slice(attentionStart, attentionEnd));
   }
-  const afterAttention = hasAttentionShelf ? attentionEnd : 0;
+  let cursor = hasAttentionShelf ? attentionEnd : 0;
+  const hasWorkingShelf = workingShelfHeaderIndex !== null && workingCount > 0;
+  if (hasWorkingShelf) {
+    result.push(...threadItems.slice(cursor, workingShelfHeaderIndex));
+    result.push({
+      type: "v2-working-shelf",
+      key: "v2-working-shelf",
+      count: workingCount,
+      expanded: input.workingShelfExpanded !== false,
+      disabled: shelfDisabled,
+    });
+    cursor = Math.min(activeEnd, workingShelfHeaderIndex + workingVisibleCount);
+    result.push(...threadItems.slice(workingShelfHeaderIndex, cursor));
+  }
   const ownerCount = input.ownerCount ?? 0;
-  const ownerShelfHeaderIndex = input.ownerShelfHeaderIndex ?? null;
-  const hasOwnerShelf = ownerShelfHeaderIndex !== null && ownerCount > 0;
-  const ownerStart = ownerShelfHeaderIndex ?? afterAttention;
-  const ownerEnd = hasOwnerShelf
-    ? Math.min(activeEnd, ownerStart + (input.ownerVisibleCount ?? 0))
-    : afterAttention;
-  if (hasOwnerShelf) {
-    if (ownerStart > afterAttention) {
-      result.push(...threadItems.slice(afterAttention, ownerStart));
+  const ownerStart = input.ownerShelfHeaderIndex ?? null;
+  const hasOwnerShelf = ownerStart !== null && ownerCount > 0;
+  const pinnedStart = input.pinnedHeaderIndex ?? null;
+  const activeStart = input.activeHeaderIndex ?? null;
+  if (pinnedStart !== null) {
+    result.push(...threadItems.slice(cursor, pinnedStart));
+    // Folded sections can share a start index. Keep headers even when no rows are visible.
+    const pinnedEnd = ownerStart ?? activeStart ?? activeEnd;
+    const pinnedCount = input.pinnedCount ?? pinnedEnd - pinnedStart;
+    if (pinnedCount > 0) {
+      result.push({
+        type: "v2-pinned-divider",
+        key: "v2-pinned-divider",
+        count: pinnedCount,
+        expanded: input.pinnedShelfExpanded !== false,
+        disabled: shelfDisabled,
+      });
     }
+    result.push(...threadItems.slice(pinnedStart, pinnedEnd));
+    cursor = pinnedEnd;
+  }
+  if (hasOwnerShelf) {
+    result.push(...threadItems.slice(cursor, ownerStart));
     result.push({
       type: "v2-owner-shelf",
       key: "v2-owner-shelf",
@@ -1429,82 +1457,29 @@ export function buildThreadListV2ListItems(input: {
       expanded: input.ownerShelfExpanded !== false,
       disabled: shelfDisabled,
     });
-    result.push(...threadItems.slice(ownerStart, ownerEnd));
+    cursor = Math.min(activeEnd, ownerStart + (input.ownerVisibleCount ?? 0));
+    result.push(...threadItems.slice(ownerStart, cursor));
   }
-  const afterOwners = hasOwnerShelf ? ownerEnd : afterAttention;
-  const hasWorkingShelf = workingShelfHeaderIndex !== null && workingCount > 0;
-  const workingStart = workingShelfHeaderIndex ?? afterOwners;
-  const workingEnd = hasWorkingShelf
-    ? Math.min(activeEnd, workingStart + workingVisibleCount)
-    : afterOwners;
-  if (hasWorkingShelf) {
-    if (workingStart > afterOwners) {
-      result.push(...threadItems.slice(afterOwners, workingStart));
-    }
-    result.push({
-      type: "v2-working-shelf",
-      key: "v2-working-shelf",
-      count: workingCount,
-      expanded: input.workingShelfExpanded === true,
-      disabled: shelfDisabled,
-    });
-    result.push(...threadItems.slice(workingStart, workingEnd));
-  }
-  const nonWorkingStart = hasWorkingShelf ? workingEnd : afterOwners;
-  const hasExplicitSectionDividers =
-    input.pinnedHeaderIndex !== undefined || input.activeHeaderIndex !== undefined;
-  if (hasExplicitSectionDividers) {
-    const pinnedStart = input.pinnedHeaderIndex ?? null;
-    const activeStart = input.activeHeaderIndex ?? null;
-    if (pinnedStart !== null) {
-      if (pinnedStart > nonWorkingStart) {
-        result.push(...threadItems.slice(nonWorkingStart, pinnedStart));
-      }
-      const pinnedEnd = activeStart ?? activeEnd;
-      // A collapsed shelf keeps its header with no rows (or only the open thread).
-      const pinnedCount = input.pinnedCount ?? pinnedEnd - pinnedStart;
-      if (pinnedCount > 0) {
-        result.push({
-          type: "v2-pinned-divider",
-          key: "v2-pinned-divider",
-          count: pinnedCount,
-          expanded: input.pinnedShelfExpanded !== false,
-          disabled: shelfDisabled,
-        });
-        result.push(...threadItems.slice(pinnedStart, pinnedEnd));
-      }
-    }
-    const activeCount = activeStart === null ? 0 : (input.activeCount ?? activeEnd - activeStart);
-    if (activeStart !== null && activeCount > 0) {
-      if (pinnedStart === null && activeStart > nonWorkingStart) {
-        result.push(...threadItems.slice(nonWorkingStart, activeStart));
-      }
+  const inferRecent =
+    input.pinnedHeaderIndex === undefined &&
+    input.activeHeaderIndex === undefined &&
+    (hasAttentionShelf || hasWorkingShelf || hasOwnerShelf);
+  const recentStart = inferRecent ? cursor : activeStart;
+  if (recentStart !== null) {
+    result.push(...threadItems.slice(cursor, recentStart));
+    cursor = recentStart;
+    const count = input.activeCount ?? activeEnd - recentStart;
+    if (count > 0) {
       result.push({
         type: "v2-active-divider",
         key: "v2-active-divider",
-        count: activeCount,
+        count,
         expanded: input.recentShelfExpanded !== false,
         disabled: shelfDisabled,
       });
-      result.push(...threadItems.slice(activeStart, activeEnd));
     }
-    if (pinnedStart === null && activeStart === null && activeEnd > nonWorkingStart) {
-      result.push(...threadItems.slice(nonWorkingStart, activeEnd));
-    }
-  } else if (hasAttentionShelf || hasOwnerShelf || hasWorkingShelf) {
-    if (activeEnd > nonWorkingStart) {
-      result.push({
-        type: "v2-active-divider",
-        key: "v2-active-divider",
-        count: activeEnd - nonWorkingStart,
-        expanded: input.recentShelfExpanded !== false,
-        disabled: shelfDisabled,
-      });
-      result.push(...threadItems.slice(nonWorkingStart, activeEnd));
-    }
-  } else {
-    result.push(...threadItems.slice(0, activeEnd));
   }
+  result.push(...threadItems.slice(cursor, activeEnd));
   if (snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
     result.push({
       type: "v2-snoozed-shelf",
@@ -1524,18 +1499,6 @@ export function buildThreadListV2ListItems(input: {
       disabled: shelfDisabled,
     });
     result.push(...threadItems.slice(settledShelfHeaderIndex));
-  }
-  if (inbox !== null && (inboxItems.length > 0 || result.length > 0)) {
-    // With nothing waiting the section is one line, and only beside other rows: an empty list
-    // keeps its own empty state.
-    result.splice(
-      pendingItems.length,
-      0,
-      ...(inbox.waitingCount === 0 && !inbox.centerUnavailable && inbox.centerSyncedAt === null
-        ? [{ type: "v2-waiting-empty", key: "v2-waiting-empty" } as const]
-        : []),
-      ...inboxItems,
-    );
   }
   return result.map((entry, index) => {
     if (entry.type !== "v2-thread" && entry.type !== "v2-pending") return entry;
@@ -1978,7 +1941,7 @@ export function buildThreadListV2Items(input: {
           (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
         );
   const visibleWorking =
-    input.workingShelfExpanded === true
+    input.workingShelfExpanded !== false
       ? orderedWorking
       : orderedWorking.filter(
           (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
@@ -2026,19 +1989,6 @@ export function buildThreadListV2Items(input: {
       isLast: false,
     });
   }
-  const ownerShelfHeaderIndex = orderedOwners.length > 0 ? items.length : null;
-  for (const thread of visibleOwners) {
-    items.push({
-      thread,
-      variant: "card",
-      snoozed: snoozedOwners.has(thread),
-      pinned: thread.pinnedAt != null,
-      wokeAt: resolveThreadListV2WokeAt(thread, { now }),
-      isLast: false,
-      ...ownerItemFields(thread),
-      ...inboxItemFields(thread),
-    });
-  }
   const workingShelfHeaderIndex = orderedWorking.length > 0 ? items.length : null;
   for (const thread of visibleWorking) {
     items.push({
@@ -2073,6 +2023,19 @@ export function buildThreadListV2Items(input: {
       pinned: true,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
+      ...inboxItemFields(thread),
+    });
+  }
+  const ownerShelfHeaderIndex = orderedOwners.length > 0 ? items.length : null;
+  for (const thread of visibleOwners) {
+    items.push({
+      thread,
+      variant: "card",
+      snoozed: snoozedOwners.has(thread),
+      pinned: thread.pinnedAt != null,
+      wokeAt: resolveThreadListV2WokeAt(thread, { now }),
+      isLast: false,
+      ...ownerItemFields(thread),
       ...inboxItemFields(thread),
     });
   }

@@ -43,6 +43,11 @@ export function createSidebarCollisionDetection(
   const dividerId = sidebarMarkerId("pinned-divider");
   const dividerIndex = items?.findIndex((item) => sidebarListItemId(item) === dividerId) ?? -1;
   const nextHeader = items?.slice(dividerIndex + 1).find(isShelfHeader);
+  const ownerId = sidebarMarkerId("owner-header");
+  const ownerIndex = items?.findIndex((item) => sidebarListItemId(item) === ownerId) ?? -1;
+  const pinnedIndex =
+    items?.findIndex((item) => sidebarListItemId(item) === sidebarMarkerId("pinned-header")) ?? -1;
+  const ownersBetween = ownerIndex > pinnedIndex && ownerIndex < dividerIndex;
   let previousPointerY = options.activationY;
   let boundarySection: "pinned" | "active" | undefined;
   return (args) => {
@@ -59,7 +64,17 @@ export function createSidebarCollisionDetection(
       const previousY = previousPointerY ?? pointer.y;
       previousPointerY = pointer.y;
       if (pointer.x >= boundary.left && pointer.x <= boundary.right) {
-        if (pointer.y < previousY && pointer.y <= boundary.bottom) boundarySection = "pinned";
+        // Crossing an owner card must not pin a thread while the pointer is still far from Pins.
+        const ownerTop = ownersBetween
+          ? args.droppableContainers
+              .find((container) => container.id === ownerId)
+              ?.node.current?.getBoundingClientRect().top
+          : undefined;
+        if (ownerTop !== undefined && pointer.y >= ownerTop && pointer.y < boundary.top) {
+          return collisions.filter((collision) => collision.id === args.active.id);
+        }
+        if (pointer.y < previousY && pointer.y <= (ownerTop ?? boundary.bottom))
+          boundarySection = "pinned";
         else if (pointer.y > previousY && pointer.y >= boundary.top) boundarySection = "active";
         const activeBottom = nextHeader
           ? args.droppableContainers
@@ -138,15 +153,12 @@ export function createSidebarSortingStrategy(input: {
         }
         continue;
       }
-      // Owner cards carry an extra check-in line, so they never size the regular cards a drop moves.
-      if (
-        item.section === "attention" ||
-        item.section === "pinned" ||
-        item.section === "active" ||
-        item.section === "working"
-      )
+      // Neither tall owner cards nor compact Working copies size the gaps in drop targets.
+      if (item.section === "snoozed" || item.section === "settled") {
+        slimHeight ??= rects[index]?.height;
+      } else if (item.section !== "owner" && item.threadKey === undefined) {
         cardHeight ??= rects[index]?.height;
-      else if (item.section !== "owner") slimHeight ??= rects[index]?.height;
+      }
       if (item.key !== active.key) groups[item.section].push(item);
     }
     const scale =
@@ -187,38 +199,22 @@ export function createSidebarSortingStrategy(input: {
     const pinnedHeaderIndex = items.findIndex(
       (item) => item.kind === "marker" && item.marker === "pinned-header",
     );
-    const attentionHeader = items.find(
-      (item) => item.kind === "marker" && item.marker === "attention-header",
-    );
-    // Nothing drops into this section, so it keeps its order, unified inbox entries included.
-    const attentionStart = attentionHeader ? items.indexOf(attentionHeader) : -1;
-    const attentionEnd = items.findIndex(
-      (item, index) =>
-        index > attentionStart && item.kind === "marker" && !item.marker.startsWith("inbox:"),
-    );
-    const attentionShelf = attentionHeader
-      ? items
-          .slice(attentionStart, attentionEnd === -1 ? items.length : attentionEnd)
-          .filter((item) => item.kind === "marker" || item.key !== active.key)
-      : [];
     const ownerHeader = items.find(
       (item) => item.kind === "marker" && item.marker === "owner-header",
     );
-    const ownerShelf = ownerHeader ? [ownerHeader, ...groups.owner] : [];
     const workingHeader = items.find(
       (item) => item.kind === "marker" && item.marker === "working-header",
     );
-    const workingShelf = workingHeader ? [workingHeader, ...groups.working] : [];
-    const workingIndex = workingHeader ? items.indexOf(workingHeader) : -1;
-    const workingFirst =
-      workingIndex !== -1 && (pinnedHeaderIndex === -1 || workingIndex < pinnedHeaderIndex);
-    projected.push(...attentionShelf, ...ownerShelf);
-    if (workingFirst) projected.push(...workingShelf);
+    // Preserve the non-droppable leading rows, including result-only and offline inboxes.
+    const leading = items.slice(0, Math.max(pinnedHeaderIndex, 0));
+    projected.push(...leading.filter((item) => item.kind === "marker" || item.key !== active.key));
     marker("pinned-header");
     projected.push(...groups.pinned);
+    if (ownerHeader && !leading.includes(ownerHeader)) projected.push(ownerHeader, ...groups.owner);
     marker("pinned-divider");
     section("active");
-    if (!workingFirst) projected.push(...workingShelf);
+    if (workingHeader && !leading.includes(workingHeader))
+      projected.push(workingHeader, ...groups.working);
     if (
       groups.snoozed.length > 0 ||
       ((active.section !== "snoozed" || (input.snoozedThreadCount ?? 0) > 1) &&
@@ -252,10 +248,7 @@ export function createSidebarSortingStrategy(input: {
             : (rect?.height ?? fallback);
     });
     const isBottomShelf = (item: SidebarListItem) =>
-      isShelfHeader(item) &&
-      item !== attentionHeader &&
-      item !== ownerHeader &&
-      (!workingFirst || item !== workingHeader);
+      isShelfHeader(item) && item !== ownerHeader && !leading.includes(item);
     const firstShelf = items.findIndex(isBottomShelf);
     const shelfRect = rects[firstShelf];
     const beforeShelf = rects[firstShelf - 1];

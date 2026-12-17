@@ -202,23 +202,13 @@ export type SidebarInboxEntry<T> =
       readonly item: Extract<WaitingItem<T>, { readonly kind: "decision-request" }>;
     }
   | { readonly kind: "center-sync"; readonly syncedAt: string | null }
-  | { readonly kind: "answered-fold"; readonly count: number }
+  | { readonly kind: "results" }
   | { readonly kind: "answered"; readonly thread: T }
-  | {
-      readonly kind: "problems-fold";
-      readonly count: number;
-      readonly first: SidebarInboxProblem<T>;
-    }
   | ({ readonly kind: "problem" } & SidebarInboxProblem<T>);
 
 const inboxMarker = (id: string): SidebarListMarker => `inbox:${id}`;
 
-/**
- * The top of the thread list: the "Waiting on you" header, its entries, then one line each
- * for answers and problems. Thread entries are ordinary rows of the attention section; every
- * other entry is a marker, so nothing can be dropped on it or between the rows. The header
- * always leads, as the muted empty line when nothing waits.
- */
+/** Thread entries are attention rows. Cards and the shared result bar are non-droppable markers. */
 export function buildSidebarInboxItems<T extends SidebarInboxThread>(input: {
   readonly inbox: SidebarInbox<T>;
   readonly waitingExpanded: boolean;
@@ -231,7 +221,8 @@ export function buildSidebarInboxItems<T extends SidebarInboxThread>(input: {
   readonly entries: ReadonlyMap<SidebarListMarker, SidebarInboxEntry<T>>;
 } {
   const { inbox } = input;
-  const items: SidebarListItem[] = [{ kind: "marker", marker: "attention-header" }];
+  const items: SidebarListItem[] = [];
+  if (inbox.waiting.length > 0) items.push({ kind: "marker", marker: "attention-header" });
   const entries = new Map<SidebarListMarker, SidebarInboxEntry<T>>();
   const add = (id: string, entry: SidebarInboxEntry<T>) => {
     const marker = inboxMarker(id);
@@ -259,21 +250,17 @@ export function buildSidebarInboxItems<T extends SidebarInboxThread>(input: {
   ) {
     add("center-sync", { kind: "center-sync", syncedAt: inbox.centerSyncedAt });
   }
-  if (inbox.answered.length > 0) {
-    add("answered", { kind: "answered-fold", count: inbox.answered.length });
-    if (input.answeredExpanded) {
-      for (const thread of inbox.answered) {
-        add(`answered:${threadKeyOf(thread)}`, { kind: "answered", thread });
-      }
+  if (inbox.problems.length > 0 || inbox.answered.length > 0) {
+    add("results", { kind: "results" });
+  }
+  if (input.problemsExpanded) {
+    for (const problem of inbox.problems) {
+      add(`problem:${threadKeyOf(problem.thread)}`, { kind: "problem", ...problem });
     }
   }
-  const [firstProblem] = inbox.problems;
-  if (firstProblem !== undefined) {
-    add("problems", { kind: "problems-fold", count: inbox.problems.length, first: firstProblem });
-    if (input.problemsExpanded) {
-      for (const problem of inbox.problems) {
-        add(`problem:${threadKeyOf(problem.thread)}`, { kind: "problem", ...problem });
-      }
+  if (input.answeredExpanded) {
+    for (const thread of inbox.answered) {
+      add(`answered:${threadKeyOf(thread)}`, { kind: "answered", thread });
     }
   }
   return { items, entries };

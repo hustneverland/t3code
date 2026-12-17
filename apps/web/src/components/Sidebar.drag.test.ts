@@ -122,15 +122,20 @@ describe("sidebar collision detection", () => {
   it.each([
     { sourceSection: "active", pins: 0 },
     { sourceSection: "active", pins: 1 },
+    { sourceSection: "active", pins: 1, owners: true },
     { sourceSection: "pinned", pins: 1 },
     { sourceSection: "settled", pins: 1 },
   ] as const)(
-    "switches on crossing the divider row from $sourceSection with $pins pins",
-    ({ sourceSection, pins }) => {
+    "switches between Recent and Pins only after the pointer crosses any intervening Owners for %o",
+    (scenario) => {
+      const { sourceSection, pins } = scenario;
+      const ownerHeader = marker("owner-header");
+      const owners = "owners" in scenario;
       const items = [
         pinnedHeader,
         ...(pins ? [thread("p", "pinned")] : []),
         ...(sourceSection === "pinned" ? [thread("source", "pinned")] : []),
+        ...(owners ? [ownerHeader, thread("owner", "owner")] : []),
         divider,
         thread("a", "active"),
         ...(sourceSection === "active" ? [thread("source", "active")] : []),
@@ -154,7 +159,7 @@ describe("sidebar collision detection", () => {
         items,
         activationY: sourceSection === "pinned" ? 200 : 600,
       });
-      const at = (center: number) => {
+      const targetAt = (center: number) => {
         const collisionRect = {
           ...sourceRect,
           top: center - sourceRect.height / 2,
@@ -181,18 +186,28 @@ describe("sidebar collision detection", () => {
               current:
                 item === divider
                   ? boundaryNode
-                  : item === settledHeader
-                    ? ({ getBoundingClientRect: () => ({ top: 600 }) } as unknown as HTMLElement)
-                    : null,
+                  : item === ownerHeader
+                    ? ({ getBoundingClientRect: () => ({ top: 240 }) } as unknown as HTMLElement)
+                    : item === settledHeader
+                      ? ({ getBoundingClientRect: () => ({ top: 600 }) } as unknown as HTMLElement)
+                      : null,
             },
             rect: { current: rects[index]! },
           })),
         };
         const over = detector(args)[0];
-        return over ? resolveSidebarDropTarget(items, "source", String(over.id))?.section : null;
+        return over ? resolveSidebarDropTarget(items, "source", String(over.id)) : null;
       };
+      const at = (center: number) => targetAt(center)?.section;
       expect(at(330)).toBe("active");
       expect(at(317)).toBe("active");
+      if (owners) {
+        expect(at(316)).toBe("active");
+        expect(at(271)).toBe("active");
+        expect(targetAt(239)?.pinnedOrder).toEqual(["p", "source"]);
+        expect(at(301)).toBe("active");
+        return;
+      }
       expect(at(316)).toBe("pinned");
       boundaryTop = 400;
       expect(at(316)).toBe("pinned");
@@ -595,8 +610,10 @@ describe("sidebar drag projection", () => {
     for (const transform of ownerDrag.values()) expect(transform).toEqual(stationary);
   });
 
-  it("sizes a dragged card from regular cards, not a taller owner card above them", () => {
-    const items = [
+  it("sizes a dragged card from regular cards, skipping compact copies and tall owners", () => {
+    const items: SidebarListItem[] = [
+      marker("working-header"),
+      { kind: "thread", key: "working-copy:o", threadKey: "o", section: "working" },
       marker("owner-header"),
       thread("o", "owner"),
       pinnedHeader,
@@ -633,6 +650,7 @@ describe("sidebar drag projection", () => {
     // a1 pins above p, so p moves down by exactly one regular card and its gap.
     expect(at("p")?.y).toBe(83);
     expect(at("o")).toEqual(stationary);
+    expect(at("working-copy:o")).toEqual(stationary);
   });
 
   it("keeps Needs attention and Working at the top while previewing an inbox drop", () => {
@@ -641,7 +659,7 @@ describe("sidebar drag projection", () => {
       // Unified inbox entries sit among the section's rows and keep their places too.
       marker("inbox:decision-request:env:1"),
       thread("n", "attention"),
-      marker("inbox:answered"),
+      marker("inbox:results"),
       marker("working-header"),
       thread("w", "working"),
       pinnedHeader,
@@ -661,9 +679,35 @@ describe("sidebar drag projection", () => {
     expect(result.get(sidebarMarkerId("attention-header"))).toEqual(stationary);
     expect(result.get(sidebarMarkerId("inbox:decision-request:env:1"))).toEqual(stationary);
     expect(result.get("n")).toEqual(stationary);
-    expect(result.get(sidebarMarkerId("inbox:answered"))).toEqual(stationary);
+    expect(result.get(sidebarMarkerId("inbox:results"))).toEqual(stationary);
     expect(result.get(sidebarMarkerId("working-header"))).toEqual(stationary);
     expect(result.get("w")).toEqual(stationary);
+  });
+
+  it("keeps results in place and moves Owners with the end of Pins when no thread waits", () => {
+    const items = [
+      marker("inbox:results"),
+      marker("working-header"),
+      thread("w", "working"),
+      pinnedHeader,
+      thread("p", "pinned"),
+      marker("owner-header"),
+      thread("o", "owner"),
+      divider,
+      thread("a", "active"),
+      settledHeader,
+    ];
+    const result = preview({ items, settledOrder: [], settledExpanded: false }, "p", "a");
+    expect(result.get(sidebarMarkerId("inbox:results"))).toEqual(stationary);
+    expect(result.get("w")).toEqual(stationary);
+    expect(result.get(sidebarMarkerId("owner-header"))?.y).toBe(-83);
+    expect(result.get("o")?.y).toBe(-83);
+    expect(resolveSidebarDropTarget(items, "a", sidebarMarkerId("inbox:results"))).toBeNull();
+    expect(resolveSidebarDropTarget(items, "a", "o")).toBeNull();
+    expect(resolveSidebarDropTarget(items, "a", sidebarMarkerId("owner-header"))).toMatchObject({
+      section: "pinned",
+      pinnedOrder: ["p", "a"],
+    });
   });
 
   it("updates the projection when the target or measured geometry changes", () => {

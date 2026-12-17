@@ -56,7 +56,9 @@ import {
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
   type MessageId,
+  type NodeId,
   type OrchestrationV2IdleCompaction,
+  type OrchestrationV2Subagent,
   type WorktreeSetupSnapshot,
   type OrchestrationV2ProjectedTurnItem,
   type RunAttemptId,
@@ -657,6 +659,7 @@ type MessagesTimelineRowContent =
       createdAt: string;
       message: ChatMessage;
       projectedItem?: OrchestrationV2ProjectedTurnItem;
+      quietDeliveries?: ReadonlyArray<OrchestrationV2Subagent> | undefined;
       showAssistantMeta: boolean;
       suppressEmptyResponse?: boolean;
       showAssistantCopyButton: boolean;
@@ -1558,10 +1561,66 @@ function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId:
   return running;
 }
 
+function placeQuietDeliveries(
+  entries: ReadonlyArray<TimelineEntry>,
+  subagents: ReadonlyArray<OrchestrationV2Subagent> | undefined,
+): {
+  entries: ReadonlyArray<TimelineEntry>;
+  byMessage?: ReadonlyMap<MessageId, ReadonlyArray<OrchestrationV2Subagent>>;
+} {
+  if (!subagents?.length) return { entries };
+  const byRun = new Map<RunId, Array<OrchestrationV2Subagent>>();
+  for (const task of subagents) {
+    if (
+      !task.quietDelivery ||
+      task.origin !== "app_owned" ||
+      task.remoteChild !== undefined ||
+      task.runId === null
+    )
+      continue;
+    const tasks = byRun.get(task.runId) ?? [];
+    tasks.push(task);
+    byRun.set(task.runId, tasks);
+  }
+  if (byRun.size === 0) return { entries };
+
+  // Steers share the run. Only its local opening message owns the replies.
+  const byMessage = new Map<MessageId, Array<OrchestrationV2Subagent>>();
+  const placed = new Set<NodeId>();
+  for (const entry of entries) {
+    if (entry.kind !== "message" || entry.message.runId === null) continue;
+    const tasks = byRun.get(entry.message.runId);
+    if (
+      !tasks ||
+      entry.projectedItem?.visibility !== "local" ||
+      !timelineEntryStartsResponse(entry) ||
+      resolveUserMessagePresentation(entry.message).attribution !== null
+    )
+      continue;
+    const { sourceThreadId } = entry.projectedItem;
+    const deliveries = tasks.filter((task) => task.threadId === sourceThreadId);
+    if (deliveries.length === 0) continue;
+    byMessage.set(entry.message.id, deliveries);
+    for (const task of deliveries) placed.add(task.id);
+    byRun.delete(entry.message.runId);
+    if (byRun.size === 0) break;
+  }
+  // A history window can show a child before its prompt loads. Keep its original card until then.
+  return {
+    byMessage,
+    entries: entries.filter((entry) => {
+      if (entry.kind !== "event" || entry.projectedItem.visibility !== "local") return true;
+      const { item } = entry.projectedItem;
+      return item.type !== "subagent" || !placed.has(item.subagentId);
+    }),
+  };
+}
+
 function timelineRowEntries(
   input: Pick<
     MessagesTimelineRowsInput,
     | "timelineEntries"
+    | "subagents"
     | "toolCallVisibility"
     | "revealedMessageId"
     | "isWorking"
@@ -1603,13 +1662,17 @@ function timelineRowEntries(
         entry.kind !== "work" || !workEntryHiddenByToolCallVisibility(entry.entry, visibility),
     );
   }
-  return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
+  return placeQuietDeliveries(
+    withoutSubagentDelegationRows(settleSupersededReasoning(shown)),
+    input.subagents,
+  );
 }
 
 function deriveTimelineTurnFolds(
   input: Pick<
     MessagesTimelineRowsInput,
     | "timelineEntries"
+    | "subagents"
     | "latestRun"
     | "isWorking"
     | "runlessWorkActive"
@@ -1619,7 +1682,7 @@ function deriveTimelineTurnFolds(
   >,
 ) {
   if (input.toolCallVisibility === "zen") return new Map<string, TurnFold>();
-  const timelineEntries = timelineRowEntries(input);
+  const { entries: timelineEntries } = timelineRowEntries(input);
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
   const activeVisualResponseRunIds = deriveActiveVisualResponseRunIds({
@@ -1642,6 +1705,7 @@ function deriveTimelineTurnFolds(
 export function deriveMessagesTimelineRows(
   input: {
     timelineEntries: ReadonlyArray<TimelineEntry>;
+    subagents?: ReadonlyArray<OrchestrationV2Subagent> | undefined;
     pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId>;
     latestRun?: TimelineLatestRun | null;
     /** The usage-limited run whose failure row the recovery notice replaces. */
@@ -1665,7 +1729,7 @@ export function deriveMessagesTimelineRows(
   },
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
-  const timelineEntries = timelineRowEntries(input);
+  const { entries: timelineEntries, byMessage } = timelineRowEntries(input);
   const embeddedResultRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
     if ((entry.kind === "html-render" || entry.kind === "mcp-app") && entry.runId !== null) {
@@ -2369,6 +2433,7 @@ export function deriveMessagesTimelineRows(
       id: timelineEntry.id,
       createdAt: timelineEntry.createdAt,
       message: timelineEntry.message,
+      quietDeliveries: byMessage?.get(timelineEntry.message.id),
       ...(timelineEntry.projectedItem === undefined
         ? {}
         : { projectedItem: timelineEntry.projectedItem }),
@@ -2605,6 +2670,7 @@ export function timelineTurnFoldRunIdsByEntryId(
   input: Pick<
     MessagesTimelineRowsInput,
     | "timelineEntries"
+    | "subagents"
     | "latestRun"
     | "isWorking"
     | "runlessWorkActive"
@@ -2985,6 +3051,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.message === bm.message &&
         a.projectedItem === bm.projectedItem &&
+        shallow(a.quietDeliveries, bm.quietDeliveries) &&
         a.showAssistantMeta === bm.showAssistantMeta &&
         a.suppressEmptyResponse === bm.suppressEmptyResponse &&
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&

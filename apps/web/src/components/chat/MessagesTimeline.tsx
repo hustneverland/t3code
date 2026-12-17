@@ -21,6 +21,7 @@ import {
   type AssistantCitation,
   type EnvironmentId,
   type MessageId,
+  type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type RunAttemptId,
   type ServerProviderSkill,
@@ -279,6 +280,7 @@ interface MessagesTimelineProps {
 
   listRef: React.RefObject<LegendListRef | null>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
+  subagents?: ReadonlyArray<OrchestrationV2Subagent> | undefined;
   latestRun: TimelineLatestRun | null;
   usageLimitRunId?: RunId | null;
   /** The run the screen reader announcer follows; see announcedRun. */
@@ -402,6 +404,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   awaitingRequestId = null,
   listRef,
   timelineEntries,
+  subagents,
   findOpen = false,
   findExpanded = false,
   findQuery = "",
@@ -612,6 +615,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const findFoldRunIds = findActive
     ? timelineTurnFoldRunIdsByEntryId({
         timelineEntries,
+        subagents,
         latestRun,
         runningRunId,
         isWorking,
@@ -657,6 +661,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       findFoldRunIds ??
       timelineTurnFoldRunIdsByEntryId({
         timelineEntries,
+        subagents,
         latestRun,
         runningRunId,
         isWorking,
@@ -707,6 +712,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
+    subagents,
     pendingApprovalRequestIds,
     latestRun,
     usageLimitRunId,
@@ -1283,6 +1289,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timelineViewportElement,
     findFoldRunIds,
     timelineEntries,
+    subagents,
     latestRun,
     runningRunId,
     isWorking,

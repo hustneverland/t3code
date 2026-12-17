@@ -163,6 +163,13 @@ export function resolveSidebarRowLayout(
 
 export const DEFAULT_SIDEBAR_ROW_LAYOUT = resolveSidebarRowLayout({});
 
+// Keep the environment when the same project is paired on more than one machine.
+export const WORKING_COPY_ROW_LAYOUT = resolveSidebarRowLayout({
+  top: ["projectIcon", "title", "time"],
+  bottom: ["environment:wide"],
+  hidden: ["projectName", "branch", "terminals", "pullRequest", "issues", "agents", "subagents"],
+});
+
 function storedLines(layout: SidebarRowLayout): Record<SidebarRowLine | "keep", string[]> {
   return {
     ...(Object.fromEntries(

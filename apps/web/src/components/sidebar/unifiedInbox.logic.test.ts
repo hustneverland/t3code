@@ -294,7 +294,7 @@ describe("buildSidebarInboxItems", () => {
   const listed = (items: ReturnType<typeof build>["items"]) =>
     items.map((item) => (item.kind === "thread" ? item.key : item.marker));
 
-  it("lists the header, every entry in order, then one line each for answers and problems", () => {
+  it("lists the header, every entry in order, then a single bar for problems and answers", () => {
     const { items, entries } = build();
     expect(listed(items)).toEqual([
       "attention-header",
@@ -302,47 +302,43 @@ describe("buildSidebarInboxItems", () => {
       `inbox:decision-request:${environmentId}:call`,
       keyOf("waiting"),
       "inbox:center-sync",
-      "inbox:answered",
-      "inbox:problems",
+      "inbox:results",
     ]);
     expect(items.find((item) => item.kind === "thread")).toMatchObject({ section: "attention" });
-    expect(entries.get("inbox:answered")).toEqual({ kind: "answered-fold", count: 1 });
-    expect(entries.get("inbox:problems")).toMatchObject({ kind: "problems-fold", count: 1 });
+    expect(entries.get("inbox:results")).toEqual({ kind: "results" });
   });
 
   it("opens the fold lines into reference rows", () => {
     expect(
-      listed(build({ answeredExpanded: true, problemsExpanded: true }).items).slice(-4),
+      listed(build({ answeredExpanded: true, problemsExpanded: true }).items).slice(-3),
     ).toEqual([
-      "inbox:answered",
-      `inbox:answered:${keyOf("answered")}`,
-      "inbox:problems",
+      "inbox:results",
       `inbox:problem:${keyOf("failed")}`,
+      `inbox:answered:${keyOf("answered")}`,
     ]);
   });
 
   it("keeps only the open thread while collapsed", () => {
     expect(listed(build({ waitingExpanded: false }).items)).toEqual([
       "attention-header",
-      "inbox:answered",
-      "inbox:problems",
+      "inbox:results",
     ]);
     expect(
       listed(build({ waitingExpanded: false, routeThreadKey: keyOf("waiting") }).items),
-    ).toEqual(["attention-header", keyOf("waiting"), "inbox:answered", "inbox:problems"]);
+    ).toEqual(["attention-header", keyOf("waiting"), "inbox:results"]);
   });
 
-  it("is one header line when nothing waits, with the center's staleness under it", () => {
+  it("keeps a stale center warning even without a waiting header", () => {
     const empty = buildSidebarInbox<Thread>({
       threads: NO_THREADS,
       snapshots: [],
       sentRequests: new Map(),
       isRequestListed: () => true,
     });
-    expect(listed(build({ inbox: empty }).items)).toEqual(["attention-header"]);
+    expect(listed(build({ inbox: empty }).items)).toEqual([]);
     expect(
       listed(build({ inbox: { ...empty, centerSyncedAt: at(12) }, waitingExpanded: false }).items),
-    ).toEqual(["attention-header", "inbox:center-sync"]);
+    ).toEqual(["inbox:center-sync"]);
   });
 
   it("accepts no drop on any entry, and still lets a row pin below the section", () => {

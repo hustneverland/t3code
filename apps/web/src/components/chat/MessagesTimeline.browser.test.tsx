@@ -632,6 +632,127 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
   });
 
+  it("opens a quiet reply on its original prompt after a steer and a new turn", async () => {
+    setup();
+    const now = DateTime.makeUnsafe(CREATED_AT);
+    const task: OrchestrationV2Subagent = {
+      id: NodeId.make("review"),
+      threadId: ThreadId.make("thread-1"),
+      runId: RunId.make("run-1"),
+      parentNodeId: NodeId.make("parent-root"),
+      origin: "app_owned",
+      quietDelivery: true,
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerThreadId: null,
+      childThreadId: ThreadId.make("review-thread"),
+      nativeTaskRef: null,
+      prompt: "Review the changes",
+      title: "Review changes",
+      model: null,
+      status: "running",
+      result: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    };
+    const prompt = (id: string, inputIntent: string, runId: string) =>
+      v2Item("user_message", {
+        id,
+        messageId: id,
+        runId,
+        inputIntent,
+        text: id,
+        createdBy: "user",
+        updatedAt: now,
+      });
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        prompt("original", "turn_start", "run-1"),
+        v2Item("subagent", { ...task, subagentId: task.id }),
+        prompt("steer", "steer", "run-1"),
+        prompt("next", "queued_turn", "run-2"),
+      ],
+      optimisticMessages: [],
+    });
+    const props = {
+      ...baseProps(),
+      routeThreadKey: `${ENVIRONMENT_ID}:${task.threadId}`,
+      onOpenThread: vi.fn(),
+    };
+    const { quietDelivery: _quiet, ...legacy } = task;
+    const subagents: Array<OrchestrationV2Subagent> = [
+      task,
+      { ...legacy, id: NodeId.make("legacy"), title: "Ordinary task" },
+      { ...task, id: NodeId.make("native"), origin: "provider_native", title: "Native task" },
+      {
+        ...task,
+        id: NodeId.make("foreign"),
+        threadId: ThreadId.make("other"),
+        title: "Other task",
+      },
+    ];
+    await using screen = await renderTimeline(entries.slice(1), { ...props, subagents });
+    await expect.element(screen.getByRole("button", { name: "Open Review changes" })).toBeVisible();
+    await screen.rerender(
+      <MessagesTimeline {...props} timelineEntries={entries} subagents={subagents} />,
+    );
+    await expect.element(screen.getByText("In progress")).toBeVisible();
+    expect(screen.text()).not.toMatch(/Ordinary task|Native task|Other task/);
+    const result = "Two items still need a decision.";
+    const returned = { ...task, status: "completed" as const, result, completedAt: now };
+    await screen.rerender(
+      <MessagesTimeline {...props} timelineEntries={entries} subagents={[returned]} />,
+    );
+    const toggle = screen.getByRole("button", { name: /Review changes.*Reply received/ });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.text()).not.toContain(result);
+    await toggle.click();
+    const reply = screen.getByText(result);
+    await expect.element(reply).toBeVisible();
+    expect(reply.element().closest("[data-message-id]")?.getAttribute("data-message-id")).toBe(
+      "original",
+    );
+    expect(screen.container.querySelectorAll("[data-message-role]")).toHaveLength(3);
+    expect(screen.container.querySelectorAll('[data-v2-item-type="subagent"]')).toHaveLength(0);
+    await screen.getByRole("button", { name: "Open Review changes" }).click();
+    expect(props.onOpenThread).toHaveBeenCalledWith(task.childThreadId, undefined, "primary");
+    await toggle.click();
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    await screen.rerender(<MessagesTimeline {...baseProps()} timelineEntries={[]} />);
+    const interrupted = {
+      ...returned,
+      status: "interrupted" as const,
+      result: null,
+      runId: RunId.make("run-2"),
+    };
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={entries}
+        subagents={[
+          returned,
+          { ...interrupted, id: NodeId.make("retry"), title: "Check details" },
+          {
+            ...interrupted,
+            id: NodeId.make("stop"),
+            title: "Prepare summary",
+            cancelledRunId: RunId.make("child-run"),
+          },
+        ]}
+      />,
+    );
+    await toggle.click();
+    await expect.element(reply).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: /Check details.*Interrupted/ }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: /Prepare summary.*Stopped/ }))
+      .toBeVisible();
+  });
+
   it.each(["delegated", "legacy", "missing"] as const)(
     "uses the reported task for %s completion notifications",
     async (source) => {

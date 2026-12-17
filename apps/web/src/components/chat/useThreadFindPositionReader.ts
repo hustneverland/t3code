@@ -1,5 +1,5 @@
 import { useLayoutEffect } from "react";
-import type { RunId } from "@t3tools/contracts";
+import type { OrchestrationV2Subagent, RunId } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { TimelineEntry } from "../../session-logic";
 import {
@@ -18,6 +18,7 @@ export function useThreadFindPositionReader({
   timelineViewportElement,
   findFoldRunIds,
   timelineEntries,
+  subagents,
   latestRun,
   runningRunId,
   isWorking,
@@ -31,6 +32,7 @@ export function useThreadFindPositionReader({
   readonly timelineViewportElement: HTMLDivElement | null;
   readonly findFoldRunIds: ReadonlyMap<string, RunId> | null;
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
+  readonly subagents?: ReadonlyArray<OrchestrationV2Subagent> | undefined;
   readonly latestRun: TimelineLatestRun | null;
   readonly runningRunId: RunId | null;
   readonly isWorking: boolean;
@@ -48,6 +50,7 @@ export function useThreadFindPositionReader({
         findFoldRunIds ??
         timelineTurnFoldRunIdsByEntryId({
           timelineEntries,
+          subagents,
           latestRun,
           runningRunId,
           isWorking,
@@ -101,6 +104,7 @@ export function useThreadFindPositionReader({
     rows,
     runlessWorkActive,
     runningRunId,
+    subagents,
     timelineEntries,
     timelineViewportElement,
     toolCallVisibility,

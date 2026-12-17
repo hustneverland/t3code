@@ -15,6 +15,7 @@ import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { render } from "../../test/render";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -211,7 +212,7 @@ it("lists what waits on the user first and folds answers and problems, in Chines
   await using screen = await render(sidebar(), { locale: "zh" });
 
   const header = screen.getByTestId("sidebar-attention-header");
-  await expect.element(header).toMatchTextContent("等你处理 · 4");
+  await expect.element(header).toMatchTextContent("等你处理4");
   // The approval card, the red-line request, then the threads by the longest wait. A waiting
   // owner and a waiting pinned thread leave their own sections.
   expect(rowsUnder(screen.container, "attention")).toEqual([
@@ -253,7 +254,14 @@ it("opens the Answered line into rows that lead to their threads", async () => {
   const fold = screen.getByTestId("sidebar-inbox-answered").getByRole("button");
   await expect.element(fold).toHaveAttribute("aria-expanded", "false");
   await expect.element(screen.getByTestId("sidebar-inbox-answered-row")).not.toBeInTheDocument();
+  const problems = screen.getByTestId("sidebar-inbox-problems").getByRole("button");
+  expect(problems.element().getBoundingClientRect().top).toBe(
+    fold.element().getBoundingClientRect().top,
+  );
+  await press(problems);
+  await expect.element(screen.getByTestId("sidebar-inbox-problems-row")).toBeVisible();
   await press(fold);
+  await expect.element(problems).toHaveAttribute("aria-expanded", "true");
   const reference = screen.getByTestId("sidebar-inbox-answered-row").getByRole("button");
   await expect.element(reference).toMatchTextContent("Budget question");
   // The thread itself did not move.
@@ -289,7 +297,7 @@ it("sends the recommendation as the user's message and hides the card until the 
   });
   await expect
     .element(screen.getByTestId("sidebar-attention-header"))
-    .toMatchTextContent("Waiting on you · 3");
+    .toMatchTextContent("Waiting on you3");
 
   // A snapshot that still holds the request brings the card back.
   context.showSnapshot(snapshot());
@@ -394,13 +402,13 @@ it("leaves an approval card to DingTalk: it copies the command and offers no ans
   );
 });
 
-it("is one muted line when nothing waits, and is not shown while searching", async () => {
+it("omits the waiting header when nothing waits, including while searching", async () => {
   using _setup = setup({ threads: [ownerIdle, background], snapshot: null });
   await using screen = await render(sidebar());
 
   const header = screen.getByTestId("sidebar-attention-header");
-  await expect.element(header).toMatchTextContent("Nothing is waiting on you");
-  await expect.element(header.getByRole("button")).not.toBeInTheDocument();
+  await expect.element(screen.getByTestId("sidebar-owner-header")).toBeVisible();
+  await expect.element(header).not.toBeInTheDocument();
 
   await userEvent.type(screen.getByRole("combobox", { name: "Search threads" }), "digest");
   await expect.element(header).not.toBeInTheDocument();
@@ -420,9 +428,7 @@ it("warns when the center never answered instead of claiming the inbox is empty"
   await expect
     .element(screen.getByTestId("sidebar-inbox-center-sync"))
     .toMatchTextContent("Center unavailable");
-  await expect
-    .element(screen.getByTestId("sidebar-attention-header"))
-    .not.toMatchTextContent("Nothing is waiting on you");
+  await expect.element(screen.getByTestId("sidebar-attention-header")).not.toBeInTheDocument();
 });
 
 it.each([{ unifiedInbox: false }, { oldServer: true }])(

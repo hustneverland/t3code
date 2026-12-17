@@ -177,7 +177,7 @@ import {
   resolveThreadRouteTarget,
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
-import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
+import { resolveSidebarRowLayout, WORKING_COPY_ROW_LAYOUT } from "./sidebar/sidebarRowLayout";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
@@ -678,9 +678,9 @@ function useSidebarThreads(input: {
         });
   const orderedThreads = [
     ...visibleAttentionThreads,
-    ...visibleOwnerThreads,
     ...visibleWorkingThreads,
     ...visiblePinnedThreads,
+    ...visibleOwnerThreads,
     ...(projectFolders === null || !recentShelfExpanded
       ? visibleActiveThreads
       : projectFolders.flatMap((folder) => folder.threads)),
@@ -711,10 +711,10 @@ function useSidebarThreads(input: {
     workingShelfEnabled,
     searchableThreads: [
       ...attentionThreads,
-      ...ownerThreads,
-      ...pinnedThreads,
-      ...activeThreads,
       ...partition.workingHomeThreads,
+      ...pinnedThreads,
+      ...ownerThreads,
+      ...activeThreads,
       ...snoozedThreads,
       ...settledThreads,
     ],
@@ -1431,6 +1431,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
+  const compactWorkingCopies = Object.keys(storedRowLayout).length === 0;
   // Pinning from a row keeps rows in place while the menu is open.
   const projectScopeItems = useOrderWhileOpen(
     lookupProjectScopeItems,
@@ -2206,6 +2207,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
     if (
       !hasProjectFolders &&
+      !inbox?.items.length &&
       topEntryCount +
         ownerThreads.length +
         pinnedThreads.length +
@@ -2224,10 +2226,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       items.push({ kind: "marker", marker: "attention-header" });
       items.push(...rowsOf(visibleAttentionThreads, "attention"));
     }
-    if (ownerThreads.length > 0) {
-      items.push({ kind: "marker", marker: "owner-header" });
-      items.push(...rowsOf(visibleOwnerThreads, "owner"));
-    }
     if (workingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
       items.push(...rowsOf(visibleWorkingThreads, "working"));
@@ -2235,6 +2233,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     items.push({ kind: "marker", marker: "pinned-header" });
     const pinnedRows = rowsOf(visiblePinnedThreads, "pinned");
     items.push(...pinnedRows);
+    if (ownerThreads.length > 0) {
+      items.push({ kind: "marker", marker: "owner-header" });
+      items.push(...rowsOf(visibleOwnerThreads, "owner"));
+    }
     items.push({ kind: "marker", marker: "pinned-divider" });
     const activeRows = rowsOf(visibleActiveThreads, "active");
     items.push({ kind: "marker", marker: "active-placeholder" });
@@ -3916,6 +3918,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
                       const firstRow = firstRowByThreadKey.get(threadKey) === rowKey;
+                      const compactWorkingCopy =
+                        compactWorkingCopies && workingCopyByRowKey.has(rowKey);
                       const ownerRow =
                         section === "owner" ||
                         (section === "working" && sectionByThreadKey.get(threadKey) === "owner") ||
@@ -3945,7 +3949,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
-                          layout={rowLayout}
+                          layout={compactWorkingCopy ? WORKING_COPY_ROW_LAYOUT : rowLayout}
+                          compactWorkingCopy={compactWorkingCopy}
                           navigationParent={
                             folderRow ??
                             (section === "active" ? "shelf:recent" : `shelf:${section}`)
@@ -4203,9 +4208,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               <SidebarWaitingHeader
                                 key="attention-shelf-header"
                                 count={inbox.waiting.length}
-                                syncWarning={
-                                  inbox.centerUnavailable || inbox.centerSyncedAt !== null
-                                }
                                 expanded={attentionShelfExpanded}
                                 onToggle={toggleAttentionShelf}
                               />,
@@ -4230,9 +4232,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="owner-shelf-header"
                               marker="owner-header"
-                              {...(inbox !== null || attentionThreads.length > 0
-                                ? { className: "mt-2" }
-                                : {})}
+                              className="mt-2"
                               label={gt({
                                 context: "sidebar section: delegated owner threads",
                               })`Owners`}
@@ -4260,8 +4260,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="working-shelf-header"
                               marker="working-header"
-                              {...(inbox !== null ||
-                              attentionThreads.length + ownerThreads.length > 0
+                              {...(inbox?.items.length || attentionThreads.length > 0
                                 ? { className: "mt-2" }
                                 : {})}
                               label={gt({ context: "sidebar section" })`Working`}

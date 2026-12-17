@@ -254,8 +254,7 @@ export type SidebarListMarker =
   | "working-header"
   | "snoozed-header"
   | "settled-header"
-  // A unified inbox entry that is not a thread row. It sits under the attention header, so
-  // drops read it as part of that section.
+  // Result and sync rows can lead the list even without an attention header.
   | `inbox:${string}`;
 
 export function sidebarMarkerId(marker: SidebarListMarker): string {
@@ -311,10 +310,14 @@ export function resolveSidebarDropTarget(
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
   if (activeIndex === -1 || overIndex === -1 || items[activeIndex]?.kind !== "thread") return null;
   if (
-    overIndex === 0 &&
-    (overId === sidebarMarkerId("attention-header") ||
-      overId === sidebarMarkerId("owner-header") ||
-      overId === sidebarMarkerId("working-header"))
+    overId.startsWith(sidebarMarkerId("inbox:")) ||
+    // Approaching from below, the slot just above Owners is the end of Pins.
+    (overId === sidebarMarkerId("owner-header") &&
+      (overIndex === 0 ||
+        activeIndex < overIndex ||
+        sectionAtSidebarSlot(items, overIndex) !== "pinned")) ||
+    overId === sidebarMarkerId("attention-header") ||
+    overId === sidebarMarkerId("working-header")
   ) {
     return null;
   }

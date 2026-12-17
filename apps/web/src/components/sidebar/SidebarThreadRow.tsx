@@ -733,6 +733,7 @@ type SidebarThreadRowProps = {
   // "folder-multiline" adds the card's top and bottom line items under it.
   variant: "card" | "slim" | "folder" | "folder-multiline";
   layout: SidebarRowLayout;
+  compactWorkingCopy?: boolean;
   navigationParent?: string | undefined;
   navigationRowId?: string | undefined;
   variantAction: SidebarSweepAction;
@@ -1828,6 +1829,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     </div>
   );
   const titleLineItems = renderLine("middle", tokensFor("middle"));
+  const showOwnerMeta = props.owner === true && !props.compactWorkingCopy;
   // Matches the rendered height so content-visibility reserves the right space before a row paints.
   // A growing title is hinted at one line: a card that has not painted yet can be one line short.
   // Summed in px at the 16px default, then set in rem so the card grows with the interface font
@@ -1837,7 +1839,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     bottomFolds,
     titleLine,
     reservesWrappedTitle: titleWraps && !titleGrows,
-    ownerLine: props.owner === true,
+    ownerLine: showOwnerMeta,
   })}rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
@@ -2334,7 +2336,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             </div>
           )}
           {metaLine}
-          {props.owner ? (
+          {showOwnerMeta ? (
             <OwnerMetaLine
               thread={thread}
               timestampFormat={props.timestampFormat}

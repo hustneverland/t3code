@@ -119,9 +119,14 @@ export function SidebarDragBoundary(props: {
           data-sidebar-row={`shelf:${shelf}`}
           onClick={props.toggle.onToggle}
           expanded={props.toggle.expanded}
-          showRule
+          variant="shelf"
+          tone="standard"
           data-testid={`sidebar-${shelf}-shelf-toggle`}
-          accessory={<span className="font-normal tabular-nums">{props.count}</span>}
+          accessory={
+            <span className="text-xs font-normal text-sidebar-muted-foreground tabular-nums">
+              {props.count}
+            </span>
+          }
         >
           {props.staticLabel}
         </CollapsibleSectionHeader>
@@ -161,7 +166,7 @@ export function SidebarSectionHeader(props: {
     shelf === "attention"
       ? "attention"
       : shelf === "owner"
-        ? "owner"
+        ? "standard"
         : shelf === "working"
           ? "working"
           : shelf === "snoozed"
@@ -177,10 +182,14 @@ export function SidebarSectionHeader(props: {
         data-sidebar-row={`shelf:${shelf}`}
         onClick={props.toggle.onToggle}
         expanded={props.toggle.expanded}
-        showRule
+        variant="shelf"
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : restingTone}
         data-testid={`sidebar-${shelf}-shelf-toggle`}
-        accessory={<span className="font-normal tabular-nums">{props.count}</span>}
+        accessory={
+          <span className="text-xs font-normal text-sidebar-muted-foreground tabular-nums">
+            {props.count}
+          </span>
+        }
       >
         {/* Notes follow the label inside its truncation, so a narrow sidebar clips them first. */}
         {props.label}

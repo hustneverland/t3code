@@ -1887,7 +1887,8 @@ describe("Working section beta", () => {
     layout.items.map((item) => item.thread.id);
 
   it("counts pinned work while folding Working independently of Pinned", () => {
-    const layout = build();
+    expect(build().workingVisibleCount).toBe(2);
+    const layout = build({ workingShelfExpanded: false });
     expect(ids(layout)).toEqual([
       "asks-approval",
       "pinned-working",
@@ -1970,6 +1971,7 @@ describe("Working section beta", () => {
     expect(ids(layout)).toEqual(["finished-early", "finished-late"]);
 
     const unreadReturned = build({
+      workingShelfExpanded: false,
       inboxReturnAt: (thread) =>
         thread.id === "finished-early" ? Date.parse("2026-06-01T04:00:00.000Z") : undefined,
     });
@@ -2355,6 +2357,7 @@ describe("Owner shelf", () => {
       workingVisibleCount: layout.workingVisibleCount,
       workingShelfExpanded: true,
       workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+      pinnedCount: layout.pinnedCount,
       pinnedHeaderIndex: layout.pinnedHeaderIndex,
       activeHeaderIndex: layout.activeHeaderIndex,
       snoozedCount: layout.snoozedCount,
@@ -2365,7 +2368,7 @@ describe("Owner shelf", () => {
       snoozeLabelNow: NOW,
     });
 
-  it("keeps owners above Working and includes the running owner in both shelves", () => {
+  it("shows Working before owners and includes the running owner in both shelves", () => {
     const layout = build();
     const list = tokens(layout).map((item) =>
       item.type === "v2-thread" ? item.item.thread.id : item.type,
@@ -2373,6 +2376,9 @@ describe("Owner shelf", () => {
     expect(list).toEqual([
       "v2-attention-shelf",
       "plain-approval",
+      "v2-working-shelf",
+      "owner-working",
+      "plain-working",
       "v2-owner-shelf",
       "owner-approval",
       "owner-overdue",
@@ -2380,9 +2386,6 @@ describe("Owner shelf", () => {
       "owner-idle",
       "owner-snoozed",
       "owner-pinned",
-      "v2-working-shelf",
-      "owner-working",
-      "plain-working",
       "v2-active-divider",
       "not-owner",
       "v2-settled-shelf",
@@ -2406,10 +2409,25 @@ describe("Owner shelf", () => {
     expect(threadJumpTarget(rows, "thread.jump.2")).toMatchObject({ item: { thread: remote } });
     expect(threadJumpTarget(rows, "thread.jump.3")).toBeNull();
     expect(build({ ...input, searchQuery: "Review" }).items).toHaveLength(2);
-    const collapsed = build({ ...input, ownerShelfExpanded: false, pinnedShelfExpanded: false });
+    const folded = {
+      ...input,
+      ownerShelfExpanded: false,
+      pinnedShelfExpanded: false,
+    };
+    const collapsed = build(folded);
     expect(collapsed.items).toHaveLength(2);
     expect(collapsed.items.every((row) => row.workingCopy && row.pinned)).toBe(true);
     expect(collapsed.items.find((row) => row.thread === local)?.owner).toBe(true);
+    const allFolded = build({ ...folded, workingShelfExpanded: false });
+    expect(
+      buildThreadListV2ListItems({
+        ...allFolded,
+        pinnedShelfExpanded: false,
+        ownerShelfExpanded: false,
+        workingShelfExpanded: false,
+        pendingTasks: [],
+      }).map((item) => item.type),
+    ).toEqual(["v2-working-shelf", "v2-pinned-divider", "v2-owner-shelf"]);
   });
 
   it("removes only the working copies on completion and gives waiting and snoozing priority", () => {
@@ -2423,7 +2441,7 @@ describe("Owner shelf", () => {
       { ...lead, runtime: null },
     ]);
     expect(done).toMatchObject({ workingCount: 0, pinnedCount: 1, ownerCount: 1 });
-    expect(done.items.map((item) => item.thread.id)).toEqual(["lead", "pin"]);
+    expect(done.items.map((item) => item.thread.id)).toEqual(["pin", "lead"]);
     const waiting = layoutFor([
       { ...pinned, hasPendingApprovals: true },
       { ...lead, hasPendingUserInput: true },
@@ -2482,7 +2500,7 @@ describe("Owner shelf", () => {
     const list = tokens(layout, false).map((item) =>
       item.type === "v2-thread" ? item.item.thread.id : item.type,
     );
-    expect(list.slice(2, 4)).toEqual(["v2-owner-shelf", "owner-idle"]);
+    expect(list.slice(5, 7)).toEqual(["v2-owner-shelf", "owner-idle"]);
     expect(list).not.toContain("owner-approval");
   });
 
@@ -2582,6 +2600,7 @@ describe("Owner shelf follow-ups", () => {
       searchQuery: "",
       now: layoutNow,
       workingShelfEnabled: true,
+      workingShelfExpanded: false,
     });
     expect(ids(layout)).toEqual(["owner-overdue", "owner-working"]);
     const rows = buildThreadListV2ListItems({
@@ -3165,7 +3184,7 @@ describe("Unified inbox", () => {
               : item.key,
     );
 
-  it("leads with what waits on the user, lifting owners and pinned threads, then folds the rest into two lines", () => {
+  it("leads with what waits on the user, lifting owners and pinned threads, then groups Problems and Answered in a single row", () => {
     const layout = build();
     expect(
       tokens(list(layout, { answeredShelfExpanded: true, problemsShelfExpanded: true })),
@@ -3180,19 +3199,18 @@ describe("Unified inbox", () => {
       "request:call",
       "asks-approval",
       "owner-approval",
-      "v2-inbox-fold:answered",
-      "answered:pinned-answered",
-      "answered:answered",
-      "v2-inbox-fold:problems",
+      "v2-inbox-fold",
       "problems:failed",
       "problems:owner-overdue",
-      "v2-owner-shelf",
-      "owner-overdue",
-      "owner-answered",
+      "answered:pinned-answered",
+      "answered:answered",
       "v2-working-shelf",
       "working",
       "v2-pinned-divider",
       "pinned-answered",
+      "v2-owner-shelf",
+      "owner-overdue",
+      "owner-answered",
       "v2-active-divider",
       "scheduled-done",
       "answered",
@@ -3213,19 +3231,17 @@ describe("Unified inbox", () => {
     );
     expect(waitingOwner).toMatchObject({ item: { owner: true, pinned: false } });
 
-    // Both lines are folded until opened, and each still counts its threads.
-    expect(tokens(list(layout)).filter((token) => token.includes(":"))).toEqual([
-      "card:3868",
-      "card:3900",
-      "request:money",
-      "request:call",
-      "v2-inbox-fold:answered",
-      "v2-inbox-fold:problems",
-    ]);
-    expect(list(layout).filter((item) => item.type === "v2-inbox-fold")).toMatchObject([
-      { kind: "answered", count: 2, summary: null, expanded: false },
+    const row = list(layout).find((item) => item.type === "v2-inbox-fold");
+    expect(row?.folds).toMatchObject([
       { kind: "problems", count: 2, summary: "failed · Failed", expanded: false },
+      { kind: "answered", count: 2, summary: null, expanded: false },
     ]);
+    const answersOnly = list(layout, { answeredShelfExpanded: true });
+    expect(
+      answersOnly.filter((item) => item.type === "v2-inbox-reference").map((item) => item.kind),
+    ).toEqual(["answered", "answered"]);
+    const expanded = answersOnly.find((item) => item.type === "v2-inbox-fold");
+    expect(threadListV2ListItemsAreEqual(row!, expanded!)).toBe(false);
   });
 
   it("marks answers where the thread stays, dots results nobody asked for, and classifies nothing parked", () => {
@@ -3322,7 +3338,7 @@ describe("Unified inbox", () => {
     expect(noWorkingShelf.inbox).toBeNull();
   });
 
-  it("folds Waiting on you to the open thread, and reads as one line when nothing waits", () => {
+  it("folds Waiting on you to the open thread and hides it when nothing waits", () => {
     const folded = build({
       waitingShelfExpanded: false,
       selectedThreadKey: `${environmentId}:asks-approval`,
@@ -3330,7 +3346,7 @@ describe("Unified inbox", () => {
     expect(tokens(list(folded, { waitingShelfExpanded: false })).slice(0, 3)).toEqual([
       "v2-waiting-shelf",
       "asks-approval",
-      "v2-inbox-fold:answered",
+      "v2-inbox-fold",
     ]);
     expect(list(folded, { waitingShelfExpanded: false })[0]).toMatchObject({
       count: 7,
@@ -3341,15 +3357,8 @@ describe("Unified inbox", () => {
       threads: [thread("read"), thread("answered", answeredAt(june1("20:00")))],
       inboxes: [],
     });
-    expect(tokens(list(quiet))).toEqual([
-      "v2-waiting-empty",
-      "v2-inbox-fold:answered",
-      "v2-active-divider",
-      "answered",
-      "read",
-    ]);
+    expect(tokens(list(quiet))).toEqual(["v2-inbox-fold", "v2-active-divider", "answered", "read"]);
 
-    // An empty list keeps its own empty state instead of the one line.
     expect(list(build({ threads: [], inboxes: [] }))).toEqual([]);
   });
 
@@ -3418,7 +3427,7 @@ describe("Unified inbox", () => {
     expect(items).toContainEqual(
       expect.objectContaining({ type: "v2-center-sync", label: "Center unavailable" }),
     );
-    expect(items.some((item) => item.type === "v2-waiting-empty")).toBe(false);
+    expect(items[0]?.type).toBe("v2-center-sync");
   });
 
   it("resolves card text on the list's clock and reports a center that stopped answering", () => {

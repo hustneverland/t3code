@@ -13,6 +13,7 @@ import type { SidebarListMarker } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Input } from "../ui/input";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SortableSidebarMarker } from "./SidebarListMarkers";
 import {
   DECISION_CATEGORY_LABEL,
@@ -35,18 +36,14 @@ type EntryOf<Kind extends SidebarInboxEntry<Thread>["kind"]> = Extract<
 const TAG_TONES = {
   red: "bg-destructive/8 text-destructive-foreground dark:bg-destructive/16",
   blue: "bg-info/8 text-info-foreground dark:bg-info/16",
-  green: "bg-success/8 text-success-foreground dark:bg-success/16",
-  amber: "bg-warning/8 text-warning-foreground dark:bg-warning/16",
   gray: "bg-sidebar-foreground/8 text-sidebar-muted-foreground",
 } as const;
 
 const CARD_CLASS_NAME =
-  "grid gap-1 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset) text-sidebar-foreground";
-const MUTED_LINE_CLASS_NAME = "text-xs leading-snug text-sidebar-muted-foreground";
-const FOLD_ROW_CLASS_NAME =
-  "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "mx-0.5 grid min-w-0 grid-cols-1 gap-1.5 rounded-lg border border-warning/20 bg-warning/5 p-2.5 text-sidebar-foreground";
+const CARD_BODY_CLASS_NAME = "text-sm leading-normal text-sidebar-foreground/85";
 const REFERENCE_ROW_CLASS_NAME =
-  "flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-(--sidebar-row-content-inset) py-1 text-left text-xs text-sidebar-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-(--sidebar-row-content-inset) py-1 text-left text-sm text-sidebar-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 function useNowMs(): number {
   return Date.parse(`${useNowMinute()}:00.000Z`);
@@ -57,7 +54,7 @@ function InboxTag(props: { tone: keyof typeof TAG_TONES; children: ReactNode }) 
   return (
     <span
       className={cn(
-        "inline-flex h-4 min-w-0 items-center rounded-sm px-1 text-2xs font-medium",
+        "inline-flex h-5 min-w-0 items-center rounded-sm px-1.5 text-xs font-medium",
         TAG_TONES[props.tone],
       )}
     >
@@ -66,9 +63,7 @@ function InboxTag(props: { tone: keyof typeof TAG_TONES; children: ReactNode }) 
   );
 }
 
-/** The header of "Waiting on you", or the one muted line that stands for the empty section. */
 export function SidebarWaitingHeader(props: {
-  syncWarning: boolean;
   count: number;
   expanded: boolean;
   onToggle: () => void;
@@ -80,29 +75,17 @@ export function SidebarWaitingHeader(props: {
       data-testid="sidebar-attention-header"
       className="relative mx-0.5 h-8"
     >
-      {props.count === 0 ? (
-        <p
-          data-testid="sidebar-waiting-empty"
-          className="flex h-8 items-center px-2 text-xs text-sidebar-muted-foreground"
-        >
-          {props.syncWarning
-            ? gt({ context: "sidebar section: what stops until the user acts" })`Waiting on you`
-            : gt`Nothing is waiting on you`}
-        </p>
-      ) : (
-        <CollapsibleSectionHeader
-          data-sidebar-row="shelf:attention"
-          onClick={props.onToggle}
-          expanded={props.expanded}
-          showRule
-          tone="waiting"
-          data-testid="sidebar-attention-shelf-toggle"
-        >
-          {gt({ context: "sidebar section: what stops until the user acts" })`Waiting on you`}
-          {" · "}
-          <span className="tabular-nums">{props.count}</span>
-        </CollapsibleSectionHeader>
-      )}
+      <CollapsibleSectionHeader
+        data-sidebar-row="shelf:attention"
+        onClick={props.onToggle}
+        expanded={props.expanded}
+        variant="shelf"
+        tone="waiting"
+        data-testid="sidebar-attention-shelf-toggle"
+        accessory={<span className="text-xs font-medium tabular-nums">{props.count}</span>}
+      >
+        {gt({ context: "sidebar section: what stops until the user acts" })`Waiting on you`}
+      </CollapsibleSectionHeader>
     </SortableSidebarMarker>
   );
 }
@@ -170,7 +153,7 @@ function DecisionRequestCard(props: {
           data-sidebar-parent="shelf:attention"
           aria-expanded={showsDetails}
           onClick={() => inbox.toggleDetails(item.key)}
-          className="flex w-full cursor-pointer items-start gap-1 rounded-sm text-left text-sm leading-snug font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex w-full cursor-pointer items-start gap-1 rounded-sm text-left text-base leading-snug font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="min-w-0 flex-1 wrap-anywhere">{request.title}</span>
           <ChevronDownIcon
@@ -181,16 +164,16 @@ function DecisionRequestCard(props: {
             )}
           />
         </button>
-        <p className={cn(MUTED_LINE_CLASS_NAME, "whitespace-pre-wrap wrap-anywhere")}>
+        <p className={cn(CARD_BODY_CLASS_NAME, "whitespace-pre-wrap wrap-anywhere")}>
           {gt`Recommendation: ${{ text: request.recommendation }}`}
         </p>
         {showsDetails ? (
           <>
-            <p className={cn(MUTED_LINE_CLASS_NAME, "wrap-anywhere")}>
+            <p className={cn(CARD_BODY_CLASS_NAME, "wrap-anywhere")}>
               {gt`Why only you: ${{ text: request.reason }}`}
             </p>
             {request.options.length > 0 ? (
-              <ul className={cn(MUTED_LINE_CLASS_NAME, "list-disc ps-4 wrap-anywhere")}>
+              <ul className={cn(CARD_BODY_CLASS_NAME, "list-disc ps-4 wrap-anywhere")}>
                 {request.options.map((option) => (
                   <li key={option}>{option}</li>
                 ))}
@@ -223,7 +206,7 @@ function DecisionRequestCard(props: {
                 }}
               />
             </div>
-            <Button type="submit" size="xs" disabled={sending || reply.length === 0}>
+            <Button type="submit" size="sm-multiline" disabled={sending || reply.length === 0}>
               {gt({ context: "verb, sends the typed reply" })`Send`}
             </Button>
           </form>
@@ -231,7 +214,7 @@ function DecisionRequestCard(props: {
           <div className="mt-0.5 flex flex-wrap gap-1.5">
             {centerId !== null ? (
               <Button
-                size="xs"
+                size="sm-multiline"
                 variant="warning-outline"
                 onClick={() => inbox.decideInDingTalk(centerId)}
               >
@@ -240,14 +223,14 @@ function DecisionRequestCard(props: {
             ) : (
               <>
                 <Button
-                  size="xs"
+                  size="sm-multiline"
                   disabled={sending}
                   onClick={() => inbox.acceptRecommendation(item)}
                 >
                   {gt`Go with the recommendation`}
                 </Button>
                 <Button
-                  size="xs"
+                  size="sm-multiline"
                   variant="outline"
                   disabled={sending}
                   onClick={() => inbox.openReply(item.key)}
@@ -257,7 +240,7 @@ function DecisionRequestCard(props: {
               </>
             )}
             <Button
-              size="xs"
+              size="sm-multiline"
               variant="outline"
               onClick={() =>
                 props.onOpenThread(scopeThreadRef(item.environmentId, request.threadId))
@@ -299,19 +282,19 @@ function ApprovalCard(props: {
             {formatInboxTimeLeft(card.expiresAt, nowMs, m)}
           </InboxTag>
         </div>
-        <p className="text-sm leading-snug font-medium wrap-anywhere">{card.title}</p>
+        <p className="text-base leading-snug font-semibold wrap-anywhere">{card.title}</p>
         {card.summary.length > 0 ? (
-          <p className={cn(MUTED_LINE_CLASS_NAME, "wrap-anywhere")}>{card.summary}</p>
+          <p className={cn(CARD_BODY_CLASS_NAME, "wrap-anywhere")}>{card.summary}</p>
         ) : null}
         {card.options.length > 0 ? (
-          <ul className={cn(MUTED_LINE_CLASS_NAME, "list-disc ps-4 wrap-anywhere")}>
+          <ul className={cn(CARD_BODY_CLASS_NAME, "list-disc ps-4 wrap-anywhere")}>
             {card.options.map((option) => (
               <li key={option.key}>{option.label}</li>
             ))}
           </ul>
         ) : null}
         {request === undefined ? null : (
-          <p className={cn(MUTED_LINE_CLASS_NAME, "wrap-anywhere")}>
+          <p className={cn(CARD_BODY_CLASS_NAME, "wrap-anywhere")}>
             {gt`Recommendation: ${{ text: request.recommendation }}`}
           </p>
         )}
@@ -341,7 +324,7 @@ function ApprovalCard(props: {
         </div>
         <div className="mt-0.5 flex flex-wrap gap-1.5">
           <Button
-            size="xs"
+            size="sm-multiline"
             variant="warning-outline"
             data-sidebar-row={props.marker}
             data-sidebar-parent="shelf:attention"
@@ -351,7 +334,7 @@ function ApprovalCard(props: {
           </Button>
           {request === undefined ? null : (
             <Button
-              size="xs"
+              size="sm-multiline"
               variant="outline"
               onClick={() =>
                 props.onOpenThread(scopeThreadRef(item.environmentId, request.threadId))
@@ -371,7 +354,7 @@ function CenterSyncLine(props: { marker: SidebarListMarker; entry: EntryOf<"cent
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   return (
     <SortableSidebarMarker marker={props.marker} data-testid="sidebar-inbox-center-sync">
-      <p className="px-(--sidebar-row-content-inset) py-1 text-2xs text-sidebar-muted-foreground">
+      <p className="px-(--sidebar-row-content-inset) py-1 text-sm text-warning-foreground">
         {props.entry.syncedAt === null
           ? gt`Center unavailable`
           : gt`Center synced at ${{ time: formatShortTimestamp(props.entry.syncedAt, timestampFormat) }}`}
@@ -394,65 +377,63 @@ function threadName(thread: Thread): string {
   return inboxSourceThreadName(thread.title) ?? thread.title;
 }
 
-function FoldLine(props: {
-  marker: SidebarListMarker;
+function ResultToggle(props: {
   shelf: "answered" | "problems";
-  tone: "green" | "amber";
   label: string;
   count: number;
   expanded: boolean;
   onToggle: () => void;
-  children: ReactNode;
+  summary: string;
 }) {
   return (
-    <SortableSidebarMarker
-      marker={props.marker}
-      data-testid={`sidebar-inbox-${props.shelf}`}
-      className="mx-0.5"
-    >
-      <button
-        type="button"
-        data-sidebar-row={`shelf:${props.shelf}`}
-        aria-expanded={props.expanded}
-        onClick={props.onToggle}
-        className={FOLD_ROW_CLASS_NAME}
-      >
-        <InboxTag tone={props.tone}>
-          {props.label} <span className="tabular-nums">{props.count}</span>
-        </InboxTag>
-        <span className="min-w-0 flex-1 truncate">{props.children}</span>
-        <ChevronDownIcon
-          aria-hidden
-          className={cn("size-3 shrink-0 transition-transform", !props.expanded && "-rotate-90")}
+    <div className="min-w-0" data-testid={`sidebar-inbox-${props.shelf}`}>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              data-sidebar-row={`shelf:${props.shelf}`}
+              aria-expanded={props.expanded}
+              onClick={props.onToggle}
+              className={cn(
+                "flex h-8 w-full cursor-pointer items-center gap-1 rounded-md px-2 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                props.shelf === "problems"
+                  ? "text-warning-foreground"
+                  : "text-sidebar-foreground/85",
+              )}
+            >
+              <span className="truncate">{props.label}</span>{" "}
+              <span className="shrink-0 tabular-nums">{props.count}</span>
+              <ChevronDownIcon
+                aria-hidden
+                className={cn(
+                  "size-3.5 shrink-0 transition-transform",
+                  !props.expanded && "-rotate-90",
+                )}
+              />
+            </button>
+          }
         />
-      </button>
-    </SortableSidebarMarker>
+        <TooltipPopup>{props.summary}</TooltipPopup>
+      </Tooltip>
+    </div>
   );
 }
 
-function ProblemsFoldLine(props: {
-  marker: SidebarListMarker;
-  entry: EntryOf<"problems-fold">;
-  inbox: SidebarInboxView;
-}) {
+function ProblemsToggle(props: { first: SidebarInboxProblem<Thread>; inbox: SidebarInboxView }) {
   const gt = useGT();
-  const text = useProblemText(props.entry.first);
+  const text = useProblemText(props.first);
   return (
-    <FoldLine
-      marker={props.marker}
+    <ResultToggle
       shelf="problems"
-      tone="amber"
       label={gt({
         context: "unified inbox: threads with a failed run or a missed check-in",
       })`Problems`}
-      count={props.entry.count}
+      count={props.inbox.problems.length}
       expanded={props.inbox.problemsExpanded}
       onToggle={props.inbox.toggleProblems}
-    >
-      {threadName(props.entry.first.thread)}
-      {" · "}
-      {text}
-    </FoldLine>
+      summary={`${threadName(props.first.thread)} · ${text}`}
+    />
   );
 }
 
@@ -484,11 +465,11 @@ function ReferenceRow(props: {
         <span className="grid min-w-0 flex-1">
           <span className="truncate">{threadName(thread)}</span>
           {props.detail === undefined ? null : (
-            <span className="truncate text-2xs text-sidebar-muted-foreground">{props.detail}</span>
+            <span className="text-sm text-sidebar-foreground/80">{props.detail}</span>
           )}
         </span>
         {props.meta === undefined ? null : (
-          <span className="shrink-0 text-2xs text-sidebar-muted-foreground tabular-nums">
+          <span className="shrink-0 text-xs text-sidebar-muted-foreground tabular-nums">
             {props.meta}
           </span>
         )}
@@ -560,26 +541,26 @@ export function SidebarInboxEntryRow(props: {
       );
     case "center-sync":
       return <CenterSyncLine marker={marker} entry={entry} />;
-    case "answered-fold":
+    case "results":
       return (
-        <FoldLine
-          marker={marker}
-          shelf="answered"
-          tone="green"
-          label={gt({
-            context: "unified inbox: the user's own question has an unread answer",
-          })`Answered`}
-          count={entry.count}
-          expanded={inbox.answeredExpanded}
-          onToggle={inbox.toggleAnswered}
-        >
-          {gt`You asked, it answered, you have not looked`}
-        </FoldLine>
+        <SortableSidebarMarker marker={marker} className="mx-0.5 flex items-center gap-1 py-1">
+          {inbox.problems[0] && <ProblemsToggle first={inbox.problems[0]} inbox={inbox} />}
+          {inbox.answered.length > 0 && (
+            <ResultToggle
+              shelf="answered"
+              label={gt({
+                context: "unified inbox: the user's own question has an unread answer",
+              })`Answered`}
+              count={inbox.answered.length}
+              expanded={inbox.answeredExpanded}
+              onToggle={inbox.toggleAnswered}
+              summary={gt`You asked, it answered, you have not looked`}
+            />
+          )}
+        </SortableSidebarMarker>
       );
     case "answered":
       return <AnsweredRow marker={marker} entry={entry} onOpenThread={onOpenThread} />;
-    case "problems-fold":
-      return <ProblemsFoldLine marker={marker} entry={entry} inbox={inbox} />;
     case "problem":
       return <ProblemRow marker={marker} entry={entry} onOpenThread={onOpenThread} />;
   }
