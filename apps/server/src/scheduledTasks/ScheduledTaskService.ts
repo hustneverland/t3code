@@ -1581,9 +1581,9 @@ export const layer = Layer.effect(
         : scheduledRunGuard(thread);
 
     /**
-     * A new destination must be live and in the project; an enabled task's thread must exist and
-     * accept its runs, and one that starts running must not be archived. Disabled saves skip that,
-     * so a stuck task can be paused, unbound or rebound; an enabled one keeps title edits.
+     * A new destination, and an enabled task's thread, must exist and accept scheduled runs; a new
+     * one must be in the project, and a task that starts running must not land on an archived
+     * one. A disabled save that keeps its thread skips this, so a stuck task can still be paused.
      */
     const requireDestinationThread = Effect.fn("ScheduledTaskService.requireDestinationThread")(
       function* (
@@ -1611,7 +1611,7 @@ export const layer = Layer.effect(
           return;
         }
         if (
-          check.enabled &&
+          (check.changed || check.enabled) &&
           (yield* refusesScheduledRuns(thread).pipe(
             Effect.mapError((cause) =>
               taskError("Could not read the destination thread.", { taskId, cause }),

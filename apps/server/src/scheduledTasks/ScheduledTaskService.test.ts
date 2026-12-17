@@ -1251,6 +1251,7 @@ it.effect("keeps an enabled task off a thread that refuses scheduled runs", () =
     const refusing = ThreadId.make("thread:provider-subagent");
     const delegated = ThreadId.make("thread:delegated-task:mcp-child");
     const moved = ThreadId.make("thread:moved-away");
+    const leaving = ThreadId.make("thread:moving-away");
     const refusal =
       "That thread does not accept scheduled runs, so this task would never run there. Pick another destination, or unbind the task so each run starts its own thread without this conversation, with a prompt that stands on its own.";
     const shells = new Map<ThreadId, never>([
@@ -1268,6 +1269,13 @@ it.effect("keeps an enabled task off a thread that refuses scheduled runs", () =
           handoff: { state: "departed", label: "Laptop" },
         } as never,
       ],
+      [
+        leaving,
+        {
+          ...(threadShell(project) as object),
+          handoff: { state: "departing", label: "Laptop" },
+        } as never,
+      ],
       // A delegated child accepts scheduled runs: a run into it after it settles reopens it.
       [
         delegated,
@@ -1277,7 +1285,8 @@ it.effect("keeps an enabled task off a thread that refuses scheduled runs", () =
         }),
       ],
     ]);
-    const reads = yield* Ref.make(0);
+    const sql = yield* SqlClient.SqlClient;
+    const unreadable = ThreadId.make("thread:unreadable");
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -1285,7 +1294,15 @@ it.effect("keeps an enabled task off a thread that refuses scheduled runs", () =
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadShell: (threadId) =>
-              Ref.update(reads, (count) => count + 1).pipe(Effect.as(shells.get(threadId) ?? null)),
+              threadId === unreadable
+                ? Effect.fail(
+                    new OrchestratorDispatchError({
+                      commandId: CommandId.make("command:read"),
+                      commandType: "thread.read",
+                      cause: "projection unavailable",
+                    }),
+                  )
+                : Effect.succeed(shells.get(threadId) ?? null),
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
@@ -1338,8 +1355,32 @@ it.effect("keeps an enabled task off a thread that refuses scheduled runs", () =
         refusal,
       );
 
-      // A task saved off can be stored there, but never switched on or edited while on.
+      // A disabled task cannot be bound there either, nor to a thread that is still leaving.
+      assert.equal(
+        (yield* save(fresh, { enabled: false, threadId: refusing, threadMode: "continue" }).pipe(
+          Effect.flip,
+        )).message,
+        refusal,
+      );
+      assert.equal(
+        (yield* save(fresh, { enabled: false, threadId: leaving, threadMode: "continue" }).pipe(
+          Effect.flip,
+        )).message,
+        refusal,
+      );
+      // A thread that cannot be read is refused, and nothing is stored.
+      assert.equal(
+        (yield* save(fresh, { enabled: false, threadId: unreadable, threadMode: "continue" }).pipe(
+          Effect.flip,
+        )).message,
+        "Could not read the destination thread.",
+      );
+      assert.deepEqual(yield* stored(fresh), [undefined, undefined]);
+
+      // A task bound there before this check can be paused, but never switched on or edited while on.
       const stuck = ScheduledTaskId.make("task:refusing-stuck");
+      yield* save(stuck, { enabled: false, threadId: delegated, threadMode: "continue" });
+      yield* sql`UPDATE scheduled_tasks SET thread_id = ${refusing} WHERE task_id = ${stuck}`;
       yield* save(stuck, { enabled: false, threadId: refusing, threadMode: "continue" });
       assert.deepEqual(yield* stored(stuck), [false, refusing]);
       assert.equal(
