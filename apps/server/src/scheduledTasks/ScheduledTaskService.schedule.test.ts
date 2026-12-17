@@ -273,6 +273,8 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
             projectId: "project-busy-thread",
             deletedAt: null,
             archivedAt: null,
+            lineage: { relationshipToParent: null },
+            creationSource: "web",
           } as never),
       }),
       Layer.mock(SecretRequests.SecretRequests)({}),

@@ -1,6 +1,8 @@
 import {
   CommandId,
+  isProviderNativeSubagentThread,
   MessageId,
+  type OrchestrationV2ThreadShell,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
   ScheduledTask,
@@ -54,7 +56,10 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorCommandRejectedError,
+  OrchestratorDispatchError,
+} from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -89,6 +94,7 @@ export const scheduledTaskIdForCommand = (commandId: CommandId) =>
   ScheduledTaskId.make(`scheduled-task:${commandId}`);
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
+const isOrchestratorCommandRejectedError = Schema.is(OrchestratorCommandRejectedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
@@ -385,8 +391,10 @@ function errorMessage(error: unknown): string {
 
 function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   const failure = Cause.squash(cause);
-  // Direct orchestration refusals are user-facing; nested defects can contain private data.
-  return isOrchestratorDispatchError(failure) && typeof failure.cause === "string"
+  // Direct orchestration refusals are user-facing; nested defects can contain private data. A
+  // command refused before commit says why too, such as a thread that takes no scheduled runs.
+  return (isOrchestratorDispatchError(failure) || isOrchestratorCommandRejectedError(failure)) &&
+    typeof failure.cause === "string"
     ? (userFacingDispatchErrorMessage(failure.cause) ?? errorMessage(failure))
     : errorMessage(failure);
 }
@@ -1519,8 +1527,27 @@ export const layer = Layer.effect(
         }),
       );
 
+    /** Threads whose dispatch refuses a scheduled message, so a task bound there never runs. */
+    const refusesScheduledRuns = (thread: OrchestrationV2ThreadShell) =>
+      Effect.succeed(
+        isProviderNativeSubagentThread(thread) ||
+          thread.handoff?.state === "departing" ||
+          thread.handoff?.state === "departed",
+      );
+
+    /**
+     * A new destination must exist, be live and belong to the project. An enabled task, new or
+     * kept on its thread, must also be bound where its runs are accepted: otherwise every run is
+     * refused at dispatch. A disabled save skips that check, so a stuck task can still be turned
+     * off, and enabling checks again.
+     */
     const requireDestinationThread = Effect.fn("ScheduledTaskService.requireDestinationThread")(
-      function* (threadId: ThreadId, projectId: ProjectId, taskId: ScheduledTaskId) {
+      function* (
+        threadId: ThreadId,
+        projectId: ProjectId,
+        taskId: ScheduledTaskId,
+        check: { readonly changed: boolean; readonly enabled: boolean },
+      ) {
         const thread = yield* threadManagement
           .getThreadShell(threadId)
           .pipe(
@@ -1528,6 +1555,19 @@ export const layer = Layer.effect(
               taskError("Could not read the destination thread.", { taskId, cause }),
             ),
           );
+        if (
+          check.enabled &&
+          thread !== null &&
+          thread.deletedAt === null &&
+          (yield* refusesScheduledRuns(thread))
+        ) {
+          return yield* taskError(
+            "That thread does not accept scheduled runs, so this task would never run there. Pick another destination, or unbind the task so each run starts its own thread without this conversation, with a prompt that stands on its own.",
+            { taskId },
+          );
+        }
+        // An unchanged destination is not rechecked, so a task on an archived thread stays editable.
+        if (!check.changed) return;
         if (thread === null || thread.deletedAt !== null) {
           return yield* taskError("That thread no longer exists.", { taskId });
         }
@@ -1582,9 +1622,14 @@ export const layer = Layer.effect(
         existingTask.projectId !== input.projectId &&
         keptThreadId === existingTask.threadId;
       const threadId = threadMode === "new_thread" || movedOffThread ? null : keptThreadId;
-      // An unchanged destination is not rechecked, so a task on an archived thread stays editable.
-      if (threadId !== null && threadId !== existingTask?.threadId) {
-        yield* requireDestinationThread(threadId, input.projectId, id);
+      // `threadId` is the thread this save keeps or sets, including one a replayed create or a
+      // fresh-session save keeps from the stored row.
+      const destinationChanged = threadId !== existingTask?.threadId;
+      if (threadId !== null && (destinationChanged || input.enabled)) {
+        yield* requireDestinationThread(threadId, input.projectId, id, {
+          changed: destinationChanged,
+          enabled: input.enabled,
+        });
       }
       // Refused on save rather than at run time; a disabled task can still be saved, so one
       // stored above the ceiling can be turned off before its mode is lowered. A task bound to a
@@ -1729,6 +1774,12 @@ export const layer = Layer.effect(
           : undefined;
       if (modeDenial !== undefined) {
         return yield* taskError(modeDenial, { taskId: input.id });
+      }
+      if (input.enabled && existing.threadId !== null) {
+        yield* requireDestinationThread(existing.threadId, existing.projectId, input.id, {
+          changed: false,
+          enabled: true,
+        });
       }
       const now = yield* localNow;
       yield* requireFutureOnce(
