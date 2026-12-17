@@ -401,6 +401,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       expect((yield* sessions.verify(uncapped.token)).runtimeModeCeiling).toBeUndefined();
     }).pipe(Effect.provide(layerSessionStore())),
   );
+  it.effect("only the signed local send carries CLI queue provenance", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const input = { subject: "mcp-client", method: "bearer-access-token" } as const;
+      const cli = yield* sessions.issue({ ...input, localThreadSend: true });
+      const external = yield* sessions.issue(input);
+      expect((yield* sessions.verify(cli.token)).localThreadSend).toBe(true);
+      expect((yield* sessions.verify(external.token)).localThreadSend).toBeUndefined();
+    }).pipe(Effect.provide(layerSessionStore())),
+  );
   it.effect("takes scopes from the session record", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;

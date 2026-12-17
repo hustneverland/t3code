@@ -258,6 +258,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     readonly baseDir: Option.Option<string>;
     readonly json: boolean;
     readonly clientLabel?: string;
+    readonly localThreadSend?: true;
   },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
 ) {
@@ -278,6 +279,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
         // the project's default mode, never at this ceiling by default.
         access: "full-access",
         peerLink: false,
+        ...(flags.localThreadSend ? { localThreadSend: true } : {}),
         client: { deviceType: "bot" },
       }),
       (session) =>
@@ -1096,8 +1098,10 @@ const threadSendCommand = Command.make("send", {
       const threadId = yield* decodeThreadId(flags.thread);
       const message = yield* readMessageArgument(flags.message);
       const output = yield* readOutputSchema(flags.outputSchema);
+      // Agent shells can send messages, but must not resume a queue held by the owner.
+      const fromThread = (yield* HostProcess.Environment).T3CODE_THREAD_ID?.trim();
       yield* withThreadTools(
-        flags,
+        fromThread ? flags : { ...flags, localThreadSend: true },
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;

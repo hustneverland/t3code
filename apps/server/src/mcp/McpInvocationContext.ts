@@ -38,6 +38,8 @@ export interface McpThreadCaller {
 }
 
 export interface McpClientCaller {
+  /** Signed only by the local thread send command. OAuth labels are caller-controlled. */
+  readonly localThreadSend?: true;
   readonly sessionId: string;
   readonly label: string;
   readonly access: AuthMcpClientAccess;

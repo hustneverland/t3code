@@ -2136,8 +2136,11 @@ export const layerWsRpc = (
                     : ThreadMessageIntake.dispatchCommand(
                         ThreadManagementService.withCreationProvenance(command, {
                           createdBy: "user",
-                          creationSource:
-                            "creationSource" in command ? command.creationSource : "web",
+                          creationSource: !QuietThread.interactive(currentSession)
+                            ? "server"
+                            : "creationSource" in command
+                              ? command.creationSource
+                              : "web",
                         }),
                         {
                           managesProviders:
@@ -2351,8 +2354,14 @@ export const layerWsRpc = (
                               },
                             }),
                         createdBy: "user",
-                        creationSource: input.creationSource ?? "web",
+                        creationSource: QuietThread.interactive(currentSession)
+                          ? (input.creationSource ?? "web")
+                          : "server",
                       }),
+                    ),
+                    QuietThread.fromClient(
+                      currentSession,
+                      CommandId.make(`${input.commandId}:initial-message`),
                     ),
                     Effect.provide(intakeContext),
                   ),

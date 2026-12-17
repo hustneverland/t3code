@@ -53,6 +53,7 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as QuietThread from "../orchestration-v2/QuietThread.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
@@ -5774,6 +5775,51 @@ describe("OrchestratorMcpService thread lookup", () => {
         ),
       );
     }),
+  );
+
+  it.effect.each([
+    { local: true, linked: false, release: true },
+    { local: false, linked: false, release: false },
+    { local: true, linked: true, release: false },
+  ])(
+    "binds queue release to the local send command (local $local, linked $linked)",
+    ({ local, linked, release }) =>
+      Effect.gen(function* () {
+        const sent = yield* Ref.make(0);
+        const scope: McpInvocationScope = {
+          ...client,
+          client: {
+            ...client.client!,
+            label: "t3 thread cli",
+            linked,
+            ...(local ? { localThreadSend: true } : {}),
+          },
+        };
+        const target = liveThreadShell(ThreadId.make("thread:cli-release"));
+        yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          yield* mcp.sendToThread(scope, { threadId: target.id, message: "hello", mode: "queue" });
+        }).pipe(
+          Effect.provide(
+            service([target], sent, {
+              getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(target)),
+              sendToThread: (input) =>
+                Effect.gen(function* () {
+                  assert.deepStrictEqual(
+                    yield* QuietThread.Input,
+                    release ? { kind: "automation", commandId: input.commandId } : undefined,
+                  );
+                  assert.equal(input.createdBy, "agent");
+                  assert.equal(input.creationSource, "mcp");
+                  return {
+                    run: { id: RunId.make("run:sent"), status: "running" },
+                    delivery: "started",
+                  } as never;
+                }),
+            }),
+          ),
+        );
+      }),
   );
 
   it.effect("records the linked environment's thread that sent a message", () =>

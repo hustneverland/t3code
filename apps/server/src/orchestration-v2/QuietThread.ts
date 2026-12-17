@@ -50,7 +50,7 @@ export const load = Effect.fn("QuietThread.load")(function* () {
 
 // Scope authority to one command. A nested dispatch or a worker inheriting the fiber cannot reuse it.
 type Input =
-  | { readonly kind: "client"; readonly commandId: CommandId }
+  | { readonly kind: "client" | "automation"; readonly commandId: CommandId }
   | { readonly kind: "delivery"; readonly messageId: MessageId };
 export const Input = Context.Reference<Input | undefined>("t3/orchestration-v2/QuietThreadInput", {
   defaultValue: () => undefined,
@@ -63,11 +63,11 @@ const interactiveSubjects = new Set([
   "cloud-connect",
 ]);
 
+export const interactive = (session: Pick<AuthenticatedSession, "subject">) =>
+  interactiveSubjects.has(session.subject);
+
 export const fromClient = (session: Pick<AuthenticatedSession, "subject">, commandId: CommandId) =>
-  Effect.provideService(
-    Input,
-    interactiveSubjects.has(session.subject) ? { kind: "client", commandId } : undefined,
-  );
+  Effect.provideService(Input, { kind: interactive(session) ? "client" : "automation", commandId });
 
 export const fromRun = (messageId: MessageId) =>
   Effect.provideService(Input, { kind: "delivery", messageId });
