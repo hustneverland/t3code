@@ -136,7 +136,10 @@ export const delegatedTaskWillWake = (records: {
   readonly thread: Pick<OrchestrationV2AppThread, "archivedAt" | "deletedAt">;
   readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "delegatedCompletion">>;
   readonly subagents: ReadonlyArray<
-    Pick<OrchestrationV2Subagent, "origin" | "status" | "runId" | "completionDelivery">
+    Pick<
+      OrchestrationV2Subagent,
+      "origin" | "status" | "runId" | "completionDelivery" | "quietDelivery"
+    >
   >;
 }): boolean =>
   records.thread.archivedAt === null &&
@@ -146,6 +149,7 @@ export const delegatedTaskWillWake = (records: {
     const delivery = task.completionDelivery?.state;
     return (
       task.origin === "app_owned" &&
+      !task.quietDelivery &&
       isOrchestrationV2WorkActive(task.status) &&
       run !== undefined &&
       (run.delegatedCompletion?.disposition ?? "open") === "open" &&

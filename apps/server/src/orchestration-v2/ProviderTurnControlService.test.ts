@@ -173,6 +173,7 @@ function layerProjectionStore(
       getTranscriptByteFloor: () => Effect.die("unused transcript byte floor"),
       hasPendingDelegatedCompletion: () => Effect.die("unused hasPendingDelegatedCompletion"),
       getSubagentCount: () => Effect.die("unused subagent count"),
+      recentChatTasks: () => Effect.die("unused chat task index"),
       getRunCount: () => Effect.die("unused run count"),
       listAppOwnedChildThreadIds: () => Effect.die("unused listAppOwnedChildThreadIds"),
       listLiveNestedThreads: () => Effect.die("unused listLiveNestedThreads"),

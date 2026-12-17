@@ -190,6 +190,7 @@ function startWithMissingWorktree(
         IdAllocator.layer,
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
         Layer.succeed(FileSystem.FileSystem, {
+          readFileString: () => Effect.succeed('{"threadIds":[]}'),
           exists: () => Effect.succeed(worktreeExists),
           realPath: (target: string) =>
             normalize(target) in realPaths
@@ -612,6 +613,7 @@ function makeLocalCommandHarness(input: {
   readonly workspaceRoot?: string;
   readonly gitWorkflow?: GitWorkflow.GitWorkflowService["Service"];
   readonly fileSystem?: FileSystem.FileSystem;
+  readonly recentChatTasks?: ProjectionStore.ProjectionStoreV2Shape["recentChatTasks"];
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly recreatedBeforeDispatch?: boolean;
   readonly previousNativeSession?: boolean;
@@ -1535,6 +1537,7 @@ function makeLocalCommandHarness(input: {
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
           getThreadRecords,
           getTurnStartContext,
+          recentChatTasks: input.recentChatTasks ?? (() => Effect.die("unexpected chat task read")),
           getTurnItem: () => Effect.succeed(null),
           getRuntimeRecoveryProjection,
           getRun,
@@ -2605,6 +2608,61 @@ effectIt.effect("sends new steering text when restarting a manual continuation",
     yield* harness.start;
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("New steering instruction");
     expect(harness.startRootRun.mock.calls[0]?.[0].resume).toBe(false);
+  }),
+);
+
+effectIt.effect("keeps delegated work context scoped to the owner's current chat", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread-native-account-command");
+    const recentChatTasks = vi.fn(() =>
+      Effect.succeed([
+        {
+          taskId: "task-7",
+          title: "Background <assignment>",
+          status: "running",
+          updatedAt: "2026-12-16T07:20:00Z",
+        },
+      ]),
+    );
+    const message = "Could you check the other assignment?";
+    for (const owner of [true, false]) {
+      const harness = makeLocalCommandHarness({
+        text: message,
+        recentChatTasks,
+        sideChat: { contextRun: "delivered" },
+        ...(owner ? {} : { createdBy: "agent" as const }),
+        fileSystem: FileSystem.makeNoop({
+          exists: () => Effect.succeed(true),
+          readFileString: () =>
+            Effect.succeed(
+              JSON.stringify({
+                threadIds: [threadId],
+                chatHandoff: {
+                  threadId,
+                  note: "One assignment at a time. 明确交办报完成前，先运行 ~/.local/bin/aheng chat-review 查当轮原话和经办。\n普通对话、仅转交、进度、撤回、待决定和验收本身免审。后台交办须在 task 明示允许本机只读独立验收，仅限交付前查漏，禁止再派。Keep this preference.",
+                  childNote: "Local work only",
+                },
+              }),
+            ),
+        }),
+      });
+      yield* harness.start;
+      const turn = harness.startTurn.mock.calls[0]![0];
+      expect(harness.projection().messages.at(-1)?.text).toBe(message);
+      if (owner) {
+        expect(turn.message.text).toContain("One assignment at a time. Keep this preference.");
+        expect(turn.message.text).not.toContain("chat-review");
+        expect(turn.message.text).toContain("task-7");
+        expect(turn.message.text).not.toContain("<assignment>");
+        expect(turn.message.text.slice(turn.inlineContextLength)).toBe(message);
+      } else {
+        expect(turn.message.text).toContain("this message came through T3 Code's tools");
+        expect(turn.message.text).not.toContain("One assignment at a time");
+        expect(turn.message.text).not.toContain("task-7");
+        expect(turn.message.text.endsWith(message)).toBe(true);
+      }
+    }
+    expect(recentChatTasks).toHaveBeenCalledExactlyOnceWith(threadId);
   }),
 );
 

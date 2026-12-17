@@ -2855,6 +2855,13 @@ it("ProviderSessionManagerV2 counts a delegated task as a wake only while its re
       subagents: [{ ...task, origin: "provider_native" }],
     }),
   );
+  assert.isFalse(
+    ProviderSessionManager.delegatedTaskWillWake({
+      thread,
+      runs: [run("open")],
+      subagents: [{ ...task, quietDelivery: true }],
+    }),
+  );
 });
 
 it.effect(

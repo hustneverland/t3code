@@ -191,9 +191,9 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     }),
   ),
   mode: Schema.optional(
-    Schema.Literals(["async", "wait"]).annotate({
+    Schema.Literals(["async", "wait", "background"]).annotate({
       description:
-        "Default 'async'. 'wait' only if this turn needs the result. A question or approval ends the wait.",
+        "Default 'async'. 'wait' only if this turn needs the result. A question or approval ends the wait. 'background' only in a registered quiet chat for local work. Supply a short non-sensitive title (up to 80 characters) and a unique clientRequestId. Results update the original task without waking the chat.",
     }),
   ),
   timeoutMs: Schema.optional(Schema.Finite).annotate({
@@ -210,9 +210,10 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 
-// Set only on results for still-running tasks whose completion will wake the parent.
 export const ORCHESTRATOR_MCP_RUNNING_TASK_NEXT =
   "Completion wakes this thread. Do not wait on it or poll it. Continue other work, and end your turn when none is left.";
+export const ORCHESTRATOR_MCP_BACKGROUND_TASK_NEXT =
+  "Results appear on the original turn. End this handoff now and continue the conversation. Do not wait, poll, or send a separate report. If the user asks, use task_status or task_cancel with this taskId.";
 // A string, not a literal: linked environments on other versions send their own wording.
 const OrchestratorMcpRunningTaskNext = Schema.String;
 

@@ -564,6 +564,13 @@ export interface OlderSettledThreadsListing {
   readonly counts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
 }
 
+interface ChatTaskReference {
+  readonly taskId: string;
+  readonly title: string | null;
+  readonly status: string;
+  readonly updatedAt: string;
+}
+
 export interface ProjectionStoreV2Shape {
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
@@ -594,6 +601,9 @@ export interface ProjectionStoreV2Shape {
     limit: number,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getSubagentCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
+  readonly recentChatTasks: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ChatTaskReference>, ProjectionStoreV2Error>;
   readonly getRunCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   /** Child threads of the thread's app-owned tasks, in task order, without decoding the tasks. */
   readonly listAppOwnedChildThreadIds: (
@@ -6986,6 +6996,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
+    // Bound the index walk before extracting JSON. No assignment prompt or reply enters a later turn.
+    const recentChatTasks: ProjectionStoreV2Shape["recentChatTasks"] = (threadId) =>
+      sql<ChatTaskReference>`
+        SELECT subagent_id AS taskId, substr(json_extract(payload_json, '$.title'), 1, 80) AS title,
+          CASE WHEN status = 'interrupted' AND json_extract(payload_json, '$.cancelledRunId') IS NOT NULL
+            THEN 'cancelled' ELSE status END AS status, updated_at AS updatedAt
+        FROM (
+          SELECT subagent_id, origin, status, updated_at, started_at, payload_json
+          FROM orchestration_v2_projection_subagents
+          WHERE thread_id = ${threadId}
+          ORDER BY started_at DESC, subagent_id DESC LIMIT 64
+        )
+        WHERE origin = 'app_owned' AND json_extract(payload_json, '$.quietDelivery') = 1
+        ORDER BY updated_at DESC, subagent_id DESC LIMIT 8
+      `.pipe(Effect.mapError(controlReadError(threadId)));
     const listAppOwnedChildThreadIds: ProjectionStoreV2Shape["listAppOwnedChildThreadIds"] = (
       threadId,
     ) =>
@@ -10528,6 +10553,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getMessageCount: readOnReader(getMessageCount),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
+      recentChatTasks: readOnReader(recentChatTasks),
       getRunCount: readOnReader(getRunCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),

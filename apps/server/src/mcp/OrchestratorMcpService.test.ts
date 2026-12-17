@@ -5,6 +5,7 @@ import {
   CommandId,
   ContextTransferId,
   EnvironmentId,
+  EventId,
   GitCommandError,
   isLiveSubagentShell,
   MessageId,
@@ -21,9 +22,11 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
@@ -31,6 +34,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -41,6 +45,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -51,6 +56,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as QuietThread from "../orchestration-v2/QuietThread.ts";
@@ -81,7 +87,7 @@ import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
-import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
@@ -630,6 +636,7 @@ describe("OrchestratorMcpService", () => {
       const taskId = NodeId.make("node:mcp-next-task");
       let finished = false;
       let firstRun = false;
+      let quietDelivery = false;
       let pendingRequest: "live" | "message" | null = null;
       const parentProjection = () =>
         ({
@@ -646,6 +653,7 @@ describe("OrchestratorMcpService", () => {
               model: "gpt-5.6-terra",
               status: finished ? "completed" : "running",
               result: finished ? "done" : null,
+              ...(quietDelivery ? { quietDelivery: true } : {}),
               completionDelivery: { state: "pending" },
             },
           ],
@@ -730,6 +738,14 @@ describe("OrchestratorMcpService", () => {
         const waiting = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.isTrue(waiting.timedOut);
         assert.equal(waiting.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+
+        quietDelivery = true;
+        const background = yield* service.taskStatus(scope, taskId);
+        assert.include(background.next ?? "", "task_status");
+        const explicitWait = yield* service.waitForThread(scope, { threadId: childThreadId });
+        assert.isTrue(explicitWait.timedOut);
+        assert.notProperty(explicitWait, "next");
+        quietDelivery = false;
 
         // A child waiting on a question or approval needs an answer, not a wake.
         pendingRequest = "live";
@@ -1349,7 +1365,9 @@ describe("OrchestratorMcpService", () => {
       const taskId = NodeId.make("node:mcp-cancel-grandchild-task");
       const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
       const stoppedBelow = yield* Ref.make(false);
-      const subagentReads = yield* Ref.make<ReadonlyArray<ProjectionRecordFilter | undefined>>([]);
+      const subagentReads = yield* Ref.make<
+        ReadonlyArray<ProjectionStore.ProjectionRecordFilter | undefined>
+      >([]);
       const appOwnedTask = (
         id: string,
         threadId: ThreadId,
@@ -3887,40 +3905,418 @@ describe("OrchestratorMcpService provider resolution", () => {
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  const delegationLayers = (name: string) => {
+    const driver = ProviderDriverKind.make("codex");
+    const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+      {
+        instanceId: codexInstanceId,
+        driver,
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+        openSession: () => Effect.die("The child never starts: the effect worker is off."),
+      },
+    ]);
+    const layerDatabase = SqlitePersistence.layerMemory;
+    const layerOrchestrator = ProviderReplayHarness.layerWithRegistry({ name }, layerRegistry, {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+    });
+    const layerSettings = ServerSettings.layerTest({
+      providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } },
+    });
+    const layerThreads = ThreadManagementService.layer.pipe(
+      Layer.provideMerge(layerOrchestrator),
+      Layer.provide(
+        LegacyV1ThreadImporter.layer.pipe(
+          Layer.provide(layerOrchestrator),
+          Layer.provide(layerDatabase),
+        ),
+      ),
+      Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+      Layer.provideMerge(layerSettings),
+    );
+    return { driver, layerDatabase, layerRegistry, layerSettings, layerThreads };
+  };
+
+  it.effect("keeps local background results on the original turn across retries and recovery", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const dir = path.join(home, ".local", "state", "aheng");
+      const other = ThreadId.make("thread:ordinary");
+      const chatHandoff = {
+        threadId: parentThreadId,
+        note: "Local handoff",
+        childNote: "Work locally",
+      };
+      yield* fs.makeDirectory(dir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(dir, "quiet-threads.json"),
+        JSON.stringify({
+          threadIds: [parentThreadId, other],
+          chatHandoff,
+        }),
+      );
+      const { driver, layerDatabase, layerRegistry, layerSettings, layerThreads } =
+        delegationLayers("mcp-quiet");
+      const layerTest = layerOrchestratorService.pipe(
+        Layer.provideMerge(layerThreads),
+        Layer.merge(ProjectionStore.layer.pipe(Layer.provide(layerDatabase))),
+        Layer.provide(
+          Layer.mergeAll(
+            layerRegistry,
+            layerSettings,
+            providerRegistryLayer([
+              providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" }),
+            ]),
+            Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const sink = yield* EventSink.EventSinkV2;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const childNote = (
+          projection: OrchestrationV2ThreadProjection,
+          messageId = projection.runs[0]!.userMessageId,
+        ) =>
+          QuietThread.childHandoffNote(
+            chatHandoff,
+            projection.thread,
+            projection.messages.find((message) => message.id === messageId)!,
+            store,
+          );
+        const send = (threadId: ThreadId, text: string) => {
+          const commandId = CommandId.make(`start:${threadId}:${text}`);
+          return orchestrator
+            .dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId,
+              threadId,
+              messageId: MessageId.make(`work:${threadId}:${text}`),
+              text,
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+            })
+            .pipe(QuietThread.fromClient({ subject: "desktop-bootstrap" }, commandId));
+        };
+        const start = Effect.fnUntraced(function* (threadId: ThreadId) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`create:${threadId}`),
+            threadId,
+            projectId,
+            title: "Local tasks",
+            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* send(threadId, "Check the sample.");
+        });
+        const request = {
+          task: "Summarize the sample.",
+          title: "Sample review",
+          mode: "background" as const,
+          clientRequestId: "quiet-work (样例)",
+        };
+        yield* start(parentThreadId);
+        yield* start(other);
+        const otherScope = {
+          ...scope,
+          thread: { ...scope.thread!, threadId: other },
+          requestNamespace: "provider-session:other",
+        };
+        const refused = yield* service.delegateTask(otherScope, request).pipe(Effect.flip);
+        assert.include(refused.message, "quiet");
+        assert.isEmpty((yield* orchestrator.getThreadProjection(other)).subagents);
+        const remote = yield* service
+          .delegateTask(scope, {
+            ...request,
+            target: { environmentId: EnvironmentId.make("environment:elsewhere") },
+          })
+          .pipe(Effect.flip);
+        assert.equal(remote.code, "invalid_request");
+        for (const missing of [
+          { title: undefined },
+          { title: "x".repeat(81) },
+          { title: "Two\nlines" },
+          { clientRequestId: undefined },
+        ]) {
+          const error = yield* service
+            .delegateTask(scope, { ...request, ...missing })
+            .pipe(Effect.flip);
+          assert.equal(error.code, "invalid_request");
+          assert.include(error.message, "clientRequestId");
+        }
+        assert.isEmpty((yield* orchestrator.getThreadProjection(parentThreadId)).subagents);
+        const first = yield* service.delegateTask(scope, request);
+        assert.include(first.next ?? "", "task_cancel");
+        assert.notInclude(first.taskId, "quiet-work");
+        assert.equal((yield* service.delegateTask(scope, request)).taskId, first.taskId);
+        const reconnected = {
+          ...scope,
+          requestNamespace: "provider-session:reconnected",
+          thread: { ...scope.thread!, providerSessionId: "provider-session:reconnected" },
+        };
+        assert.equal((yield* service.delegateTask(reconnected, request)).taskId, first.taskId);
+        const conflict = yield* service
+          .delegateTask(scope, { ...request, mode: "wait" })
+          .pipe(Effect.flip);
+        assert.equal(conflict.code, "invalid_request");
+        const changed = yield* service
+          .delegateTask(scope, { ...request, task: "Another job." })
+          .pipe(Effect.flip);
+        assert.equal(changed.code, "invalid_request");
+        const renamed = yield* service
+          .delegateTask(scope, { ...request, title: "Another job" })
+          .pipe(Effect.flip);
+        assert.equal(renamed.code, "invalid_request");
+        const second = yield* service.delegateTask(scope, {
+          ...request,
+          title: "Second review",
+          clientRequestId: "second",
+        });
+        const third = yield* service.delegateTask(scope, {
+          ...request,
+          title: "Third review",
+          clientRequestId: "third",
+        });
+        const failed = yield* service.delegateTask(scope, { ...request, clientRequestId: "fail" });
+        const toStop = yield* service.delegateTask(scope, { ...request, clientRequestId: "stop" });
+        const ordinaryInput = { task: "Review separately.", clientRequestId: "ordinary" };
+        const ordinary = yield* service.delegateTask(scope, ordinaryInput);
+        assert.equal(ordinary.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+        const otherSession = yield* service.delegateTask(reconnected, ordinaryInput);
+        assert.notEqual(ordinary.taskId, otherSession.taskId);
+        const modeConflict = yield* service
+          .delegateTask(scope, { ...request, clientRequestId: "ordinary" })
+          .pipe(Effect.flip);
+        assert.equal(modeConflict.code, "invalid_request");
+        const race = yield* Effect.all(
+          (["async", "background"] as const).map((mode) =>
+            Effect.result(
+              service.delegateTask(scope, { ...request, clientRequestId: "race", mode }),
+            ),
+          ),
+          { concurrency: 2 },
+        );
+        assert.lengthOf(race.filter(Result.isSuccess), 1);
+        assert.lengthOf(race.filter(Result.isFailure), 1);
+        const parent = orchestrator.getThreadProjection(parentThreadId);
+        const before = yield* parent;
+        assert.lengthOf(before.subagents, 8);
+        const original = before.runs[0]!;
+        const child = yield* orchestrator.getThreadProjection(first.childThreadId!);
+        assert.equal(child.messages[0]!.text, request.task);
+        assert.equal(child.thread.runtimeMode, "approval-required");
+        assert.equal(yield* childNote(child), chatHandoff.childNote);
+        assert.equal(
+          yield* childNote(yield* orchestrator.getThreadProjection(ordinary.childThreadId!)),
+          "",
+        );
+        const rejected = yield* service.taskStatus(otherScope, first.taskId).pipe(Effect.flip);
+        assert.equal(rejected.code, "task_not_found");
+        yield* service.cancelTask(scope, { taskId: toStop.taskId });
+        const checkRequest = Effect.fnUntraced(function* (
+          threadId: ThreadId,
+          taskId: NodeId,
+          kind: "user_input" | "command",
+          queueAnother = false,
+        ) {
+          const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+          for (const status of ["pending", "resolved"] as const) {
+            const afterSequence = yield* sink.latestSequence();
+            const now = yield* DateTime.now;
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make(`request:${run.id}:${status}`),
+                  type: "runtime-request.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: now,
+                  payload: {
+                    id: RuntimeRequestId.make(`request:${run.id}`),
+                    nodeId: run.rootNodeId!,
+                    providerTurnId: null,
+                    nativeRequestRef: null,
+                    kind,
+                    status,
+                    responseCapability: {
+                      type: "live",
+                      providerSessionId: ProviderSessionId.make("session:test"),
+                    },
+                    createdAt: now,
+                    resolvedAt: status === "pending" ? null : now,
+                  },
+                },
+              ],
+            });
+            const expected = status === "pending" ? "waiting" : "running";
+            yield* orchestrator
+              .streamStoredEventsFrom({ threadId: parentThreadId, afterSequence })
+              .pipe(
+                Stream.filter(
+                  ({ event }) =>
+                    event.type === "turn-item.updated" &&
+                    event.payload.type === "subagent" &&
+                    event.payload.subagentId === taskId &&
+                    event.payload.status === expected,
+                ),
+                Stream.runHead,
+                Effect.map(Option.getOrThrow),
+              );
+            yield* orchestrator.recoverDelegatedTasks;
+            const snapshot = yield* parent;
+            assert.equal(snapshot.subagents.find((task) => task.id === taskId)?.status, expected);
+            assert.equal(snapshot.nodes.find((node) => node.id === taskId)?.status, expected);
+            if (status === "pending")
+              assert.equal((yield* service.taskStatus(scope, taskId)).status, "waiting");
+            if (status === "pending" && queueAnother) {
+              const queued = yield* service.sendToThread(scope, {
+                threadId,
+                message: "Check the second detail after the first.",
+                clientRequestId: "queued-followup",
+                mode: "queue",
+              });
+              assert.isDefined(queued.taskId);
+              const waiting = yield* service.taskStatus(scope, taskId);
+              const later = yield* service.taskStatus(scope, queued.taskId!);
+              assert.isTrue(waiting.hasPendingQuestion);
+              assert.isFalse(later.hasPendingQuestion);
+              assert.equal(later.status, "queued");
+            }
+          }
+        });
+        const finish = Effect.fnUntraced(function* (
+          threadId: ThreadId,
+          status: "completed" | "failed",
+          text = `Report from ${threadId}`,
+        ) {
+          const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`reply:${run.id}`),
+                type: "message.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: {
+                  id: MessageId.make(`reply:${run.id}`),
+                  threadId,
+                  runId: run.id,
+                  nodeId: null,
+                  role: "assistant",
+                  text,
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent",
+                  creationSource: "server",
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+              {
+                id: EventId.make(`finish:${run.id}`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status, startedAt: now, completedAt: now },
+              },
+            ],
+          });
+          yield* orchestrator.recoverDelegatedTasks;
+        });
+        yield* finish(parentThreadId, "completed");
+        yield* send(parentThreadId, "Discuss another topic.");
+        const discussion = yield* parent;
+        assert.lengthOf(discussion.runs, 2);
+        yield* checkRequest(first.childThreadId!, first.taskId, "user_input");
+        yield* checkRequest(second.childThreadId!, second.taskId, "command");
+        yield* finish(first.childThreadId!, "completed");
+        yield* finish(second.childThreadId!, "completed");
+        yield* finish(third.childThreadId!, "completed");
+        yield* finish(failed.childThreadId!, "failed");
+        yield* orchestrator.recoverDelegatedTasks;
+        const after = yield* parent;
+        assert.deepEqual(after.runs, discussion.runs);
+        assert.deepEqual(after.messages, discussion.messages);
+        for (const { taskId, childThreadId } of [first, second, third]) {
+          const task = after.subagents.find((task) => task.id === taskId)!;
+          assert.equal(task.runId, original.id);
+          assert.isTrue(task.quietDelivery);
+          assert.equal(task.completionDelivery?.state, "delivered");
+          assert.equal(task.result, `Report from ${childThreadId}`);
+          const card = after.turnItems.find(
+            (item) => item.type === "subagent" && item.subagentId === taskId,
+          );
+          assert.equal(card?.type === "subagent" && card.result, task.result);
+        }
+        const result = after.subagents.find((task) => task.id === first.taskId)!;
+        assert.equal(after.subagents.find((task) => task.id === failed.taskId)?.status, "failed");
+        assert.equal(
+          after.subagents.find((task) => task.id === toStop.taskId)?.completionDelivery?.state,
+          "disposed",
+        );
+        assert.equal((yield* service.taskStatus(scope, first.taskId)).summary, result.result);
+        const followup = yield* service.sendToThread(scope, {
+          threadId: first.childThreadId!,
+          message: "Verify one more detail.",
+          clientRequestId: "followup",
+        });
+        assert.isDefined(followup.taskId);
+        const resumed = yield* orchestrator.getThreadProjection(first.childThreadId!);
+        assert.equal(
+          resumed.messages.find((message) => message.id === followup.messageId)?.text,
+          "Verify one more detail.",
+        );
+        assert.equal(yield* childNote(resumed, followup.messageId), chatHandoff.childNote);
+        yield* checkRequest(first.childThreadId!, followup.taskId!, "command");
+        yield* finish(first.childThreadId!, "completed", "");
+        const continued = yield* parent;
+        const followupTask = continued.subagents.find((task) => task.id === followup.taskId)!;
+        assert.isTrue(followupTask.quietDelivery);
+        assert.equal(followupTask.title, request.title);
+        assert.equal(followupTask.result, "");
+        assert.equal((yield* service.taskStatus(scope, followup.taskId!)).summary, "");
+        assert.equal(followupTask.completionDelivery?.state, "delivered");
+        assert.equal(followupTask.runId, discussion.runs[1]!.id);
+        assert.deepEqual(continued.runs, discussion.runs);
+        yield* finish(ordinary.childThreadId!, "completed");
+        assert.deepEqual((yield* parent).runs[0]?.delegatedCompletion?.delivery?.taskIds, [
+          ordinary.taskId,
+        ]);
+        const next = yield* service.sendToThread(scope, {
+          threadId: second.childThreadId!,
+          message: "Check one detail.",
+          clientRequestId: "first-detail",
+        });
+        yield* checkRequest(second.childThreadId!, next.taskId!, "user_input", true);
+      }).pipe(Effect.provide(layerTest), Effect.provideService(HostProcess.HomeDirectory, home));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect.each(["local", "remote"] as const)(
     "a blocking %s delegation cancelled mid-wait wakes its parent like an async task",
     (placement) =>
       Effect.gen(function* () {
-        const driver = ProviderDriverKind.make("codex");
-        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
-          {
-            instanceId: codexInstanceId,
-            driver,
-            getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-            planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-            openSession: () => Effect.die("The child never starts: the effect worker is off."),
-          },
-        ]);
-        const layerDatabase = SqlitePersistence.layerMemory;
-        const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-          { name: "mcp-wait-cancelled" },
-          layerRegistry,
-          { databaseLayer: layerDatabase, runEffectWorker: false },
-        );
-        const layerSettings = ServerSettings.layerTest({
-          providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } },
-        });
-        const layerThreads = ThreadManagementService.layer.pipe(
-          Layer.provideMerge(layerOrchestrator),
-          Layer.provide(
-            LegacyV1ThreadImporter.layer.pipe(
-              Layer.provide(layerOrchestrator),
-              Layer.provide(layerDatabase),
-            ),
-          ),
-          Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-          Layer.provideMerge(layerSettings),
-        );
+        const { driver, layerRegistry, layerSettings, layerThreads } =
+          delegationLayers("mcp-wait-cancelled");
         const waiting = yield* Deferred.make<void>();
         const layerWatchedThreads = Layer.effect(
           ThreadManagementService.ThreadManagementService,

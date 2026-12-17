@@ -302,6 +302,7 @@ export function subagentResultForRun(
     readonly runs?: ReadonlyArray<OrchestrationV2Run>;
   },
   run: OrchestrationV2Run,
+  task?: Pick<OrchestrationV2ThreadProjection["subagents"][number], "quietDelivery">,
 ) {
   const result = resultOfRun(projection, run);
   if (
@@ -318,7 +319,8 @@ export function subagentResultForRun(
     const report = resultOfRun(projection, earlier);
     if (report.messageId !== null || report.turnItemId !== null) return report;
   }
-  return result;
+  // A blank reply still settles a quiet card. Null is reserved for work in progress.
+  return task?.quietDelivery ? { ...result, text: "" } : result;
 }
 
 function resultOfRun(

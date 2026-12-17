@@ -6,6 +6,7 @@ import {
   MessageId,
   type ModelSelection,
   NodeId,
+  ORCHESTRATOR_MCP_BACKGROUND_TASK_NEXT,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   TurnItemId,
   type OrchestrationV2Run,
@@ -67,10 +68,12 @@ import {
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import {
@@ -646,41 +649,42 @@ function endsTaskWait(result: OrchestratorMcpDelegateTaskResult): boolean {
 
 const isApprovalRequestKind = Schema.is(ProviderRequestKind);
 
-function pendingTaskApproval(
+function pendingTaskRequests(
   child: Pick<OrchestrationV2ThreadProjection, "runs" | "nodes" | "runtimeRequests">,
   taskId: NodeId,
   originalRun: OrchestrationV2Run | undefined,
+  quietRuns: ReadonlyArray<OrchestrationV2Run> | undefined,
 ) {
-  const taskRunIds = new Set(
-    child.runs
-      .filter(
-        (run) =>
-          !ThreadManagementService.isTerminalRunStatus(run.status) &&
-          (run.delegatedTaskId === taskId ||
-            // Legacy tasks own only their original run, not later turns in the child thread.
-            (run.delegatedTaskId === undefined && run.id === originalRun?.id)),
-      )
+  const runs =
+    quietRuns ??
+    child.runs.filter(
+      (run) =>
+        run.delegatedTaskId === taskId ||
+        (run.delegatedTaskId === undefined && run.id === originalRun?.id),
+    );
+  const active = new Set(
+    runs
+      .filter((run) => !ThreadManagementService.isTerminalRunStatus(run.status))
       .map((run) => run.id),
   );
+  let hasPendingQuestion = false;
   let approval: OrchestratorMcpDelegateTaskResult["pendingApproval"] = null;
   let oldestCreatedAt = Infinity;
   for (const request of child.runtimeRequests) {
-    if (
-      request.status !== "pending" ||
-      request.responseCapability.type !== "live" ||
-      !isApprovalRequestKind(request.kind)
-    ) {
-      continue;
-    }
+    if (request.status !== "pending" || request.responseCapability.type !== "live") continue;
     const runId = child.nodes.find((node) => node.id === request.nodeId)?.runId;
-    if (runId === undefined || runId === null || !taskRunIds.has(runId)) continue;
+    const owned = runId != null && active.has(runId);
+    // Legacy waits surface any question in the child. Background cards are per assignment.
+    if (request.kind === "user_input" && (quietRuns === undefined || owned))
+      hasPendingQuestion = true;
+    if (!owned || !isApprovalRequestKind(request.kind)) continue;
     const createdAt = DateTime.toEpochMillis(request.createdAt);
     if (createdAt < oldestCreatedAt) {
       oldestCreatedAt = createdAt;
       approval = { requestId: request.id, kind: request.kind, runId };
     }
   }
-  return approval;
+  return { hasPendingQuestion, approval };
 }
 
 /** Every task `directAppOwnedChildTasks` can return, so callers load only those. */
@@ -1419,6 +1423,7 @@ function timelineItemsWithinBudget(
 
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
+  const handoffRequests = yield* KeyedLock.make<CommandId>();
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -2034,6 +2039,7 @@ const make = Effect.gen(function* () {
       subagentResultForRun(
         { ...childProjection, runs: run.id === taskResultRun?.id ? reportRuns : [] },
         run,
+        task,
       ).text;
     const workState =
       task.result !== null ? "result_available" : heldForRestart ? "working" : taskWorkState;
@@ -2095,6 +2101,17 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    const requests = isTerminalTaskStatus(status)
+      ? { hasPendingQuestion: false, approval: null }
+      : pendingTaskRequests(
+          childControls,
+          task.id,
+          childRun,
+          task.quietDelivery
+            ? (followupRuns ??
+                childControls.runs.filter((run) => run.delegatedTaskId === undefined))
+            : undefined,
+        );
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2121,26 +2138,24 @@ const make = Effect.gen(function* () {
         latestTerminalResultContextTransferId === resultContextTransferId
           ? null
           : latestTerminalResultContextTransferId,
-      hasPendingQuestion:
-        !isTerminalTaskStatus(status) &&
-        childControls.runtimeRequests.some(
-          (request) =>
-            request.kind === "user_input" &&
-            request.status === "pending" &&
-            request.responseCapability.type === "live",
-        ),
-      pendingApproval:
-        isTerminalTaskStatus(status) || task.completionDelivery?.state === "disposed"
-          ? null
-          : pendingTaskApproval(childControls, task.id, childRun),
+      hasPendingQuestion: requests.hasPendingQuestion,
+      pendingApproval: task.completionDelivery?.state === "disposed" ? null : requests.approval,
       waitTimedOut,
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
-      endsTaskWait(result) || task.completionDelivery?.state === "disposed"
-        ? result
-        : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
+      task.quietDelivery && (result.hasPendingQuestion || result.pendingApproval !== null)
+        ? { ...result, status: "waiting" }
+        : endsTaskWait(result) || task.completionDelivery?.state === "disposed"
+          ? result
+          : {
+              ...result,
+              next: task.quietDelivery
+                ? ORCHESTRATOR_MCP_BACKGROUND_TASK_NEXT
+                : ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+            };
     if (
       acknowledgeTerminal &&
+      !task.quietDelivery &&
       isTerminalTaskStatus(status) &&
       task.completionDelivery?.state !== "acknowledged" &&
       task.completionDelivery?.state !== "disposed"
@@ -2989,6 +3004,7 @@ const make = Effect.gen(function* () {
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       const title = firstLineTitle(input.title);
+      const quietDelivery = input.mode === "background";
       const environmentId =
         input.target === undefined
           ? undefined
@@ -2996,6 +3012,12 @@ const make = Effect.gen(function* () {
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
+        if (quietDelivery) {
+          return yield* failure(
+            "invalid_request",
+            "Background tasks must run in this environment.",
+          );
+        }
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
@@ -3007,6 +3029,31 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      const handoffChat = scope.thread.threadId === threadManagement.chatHandoffThreadId;
+      if (
+        quietDelivery &&
+        (!handoffChat ||
+          scope.client !== undefined ||
+          scope.thread.subagent ||
+          parent.thread.linkOrigin !== undefined)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "Background tasks require a registered local quiet chat.",
+        );
+      }
+      if (
+        quietDelivery &&
+        (!title ||
+          title !== input.title?.trim() ||
+          title.length > 80 ||
+          !input.clientRequestId?.trim())
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "Supply a short non-sensitive title (one line, up to 80 characters) and a unique clientRequestId. Reuse both on retries.",
+        );
+      }
       if (
         input.target?.projectId !== undefined &&
         input.target.projectId !== parent.thread.projectId
@@ -3031,11 +3078,23 @@ const make = Effect.gen(function* () {
       }
       const providers = yield* loadProviders;
       const key = yield* requestKey(input.clientRequestId);
-      const commandId = stableCommandId({
+      const sessionCommandId = stableCommandId({
         scope,
         requestKey: key,
         operation: "delegate-task",
       });
+      // Only a background assignment owns its key across provider reconnects.
+      const backgroundId =
+        handoffChat && input.clientRequestId !== undefined
+          ? stableCommandId({
+              scope: { ...scope, requestNamespace: "chat-handoff" },
+              // Task, run and message IDs all embed this command ID. Keep private labels out of them.
+              requestKey: hashTelemetryId(`${stablePart(scope.thread.threadId)}:${key}`),
+              operation: "delegate-task",
+            })
+          : undefined;
+      const commandId =
+        quietDelivery && backgroundId !== undefined ? backgroundId : sessionCommandId;
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const target = yield* resolveTargetRechecking({
         parent,
@@ -3125,6 +3184,7 @@ const make = Effect.gen(function* () {
         };
       }
       const parentNodeId = parentRun.rootNodeId;
+      const prompt = taskPrompt(input);
       // The command commits the child's preparing run, which only this call
       // prepares, so a caller that goes away must not stop it in between.
       return yield* Effect.uninterruptibleMask((restore) =>
@@ -3132,7 +3192,7 @@ const make = Effect.gen(function* () {
           // ThreadManagementService.dispatch is the chokepoint for this command
           // type's own enablement check, using the same command id and its
           // receipt-replay exemption, so no separate assert runs here.
-          const result = yield* threadManagement
+          const dispatch = threadManagement
             .dispatch({
               type: "delegated_task.request",
               createdBy: "agent",
@@ -3141,15 +3201,14 @@ const make = Effect.gen(function* () {
               parentThreadId: scope.thread.threadId,
               parentRunId: parentRun.id,
               parentNodeId,
-              task: taskPrompt(input),
+              task: prompt,
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
-              // Async delegations wake the parent on every child terminal; wait
-              // delegations deliver through the blocking tool call until `awaitTask`
-              // gives up the wait (timeout, cancelled call) and upgrades the wake.
+              ...(quietDelivery ? { quietDelivery: true } : {}),
+              // A blocking wait only needs a wake if the call ends without a result.
               completionWake: input.mode === "wait" ? "settled_only" : "always",
             })
             .pipe(
@@ -3162,6 +3221,26 @@ const make = Effect.gen(function* () {
                     ),
               ),
             );
+          // Serialize only acceptance. A blocking wait must not retain the key's lock.
+          const result = yield* backgroundId === undefined
+            ? dispatch
+            : handoffRequests.withLock(
+                backgroundId,
+                threadManagement
+                  .hasReceipt(quietDelivery ? sessionCommandId : backgroundId)
+                  .pipe(
+                    Effect.flatMap((conflict) =>
+                      conflict
+                        ? Effect.fail(
+                            failure(
+                              "invalid_request",
+                              "This clientRequestId already belongs to another delivery mode.",
+                            ),
+                          )
+                        : dispatch,
+                    ),
+                  ),
+              );
           const taskEvent = result.storedEvents.find(
             (stored) =>
               stored.event.type === "subagent.updated" &&
@@ -3173,8 +3252,18 @@ const make = Effect.gen(function* () {
               "Delegated task command did not produce a task projection.",
             );
           }
-          const taskId = taskEvent.event.payload.id;
-          const childThreadId = taskEvent.event.payload.childThreadId;
+          const accepted = taskEvent.event.payload;
+          if (
+            (accepted.quietDelivery === true) !== quietDelivery ||
+            (quietDelivery && (accepted.prompt !== prompt || accepted.title !== title))
+          ) {
+            return yield* failure(
+              "invalid_request",
+              "This clientRequestId already belongs to a different task or delivery mode. Reuse the original request.",
+            );
+          }
+          const taskId = accepted.id;
+          const childThreadId = accepted.childThreadId;
           const childRunEvent = result.storedEvents.find(
             (stored) =>
               stored.event.type === "run.created" && stored.event.threadId === childThreadId,
@@ -3955,6 +4044,7 @@ const make = Effect.gen(function* () {
             task.origin === "app_owned" &&
             task.threadId === parent.thread.id &&
             task.childThreadId === input.threadId &&
+            !task.quietDelivery &&
             task.completionDelivery?.state !== "disposed" &&
             (result.run?.delegatedTaskId !== undefined || task.result === null),
         );
