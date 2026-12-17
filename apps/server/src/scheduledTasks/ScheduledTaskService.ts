@@ -274,6 +274,16 @@ interface WebhookDeliveryRow {
   readonly error: string | null;
 }
 
+/**
+ * Other threads the running orchestrator refuses scheduled messages into, such as quiet threads.
+ * The runtime supplies it; by default no thread beyond the built-in ones is refused.
+ */
+export const ScheduledRunGuard = Context.Reference<
+  (thread: OrchestrationV2ThreadShell) => Effect.Effect<boolean, Error>
+>("t3/scheduledTasks/ScheduledRunGuard", {
+  defaultValue: () => () => Effect.succeed(false),
+});
+
 export class ScheduledTaskService extends Context.Service<
   ScheduledTaskService,
   {
@@ -502,6 +512,7 @@ export const layer = Layer.effect(
     const mac = yield* Mac.Mac;
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const scheduledRunGuard = yield* ScheduledRunGuard;
     const serviceScope = yield* Effect.scope;
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
@@ -1529,11 +1540,11 @@ export const layer = Layer.effect(
 
     /** Threads whose dispatch refuses a scheduled message, so a task bound there never runs. */
     const refusesScheduledRuns = (thread: OrchestrationV2ThreadShell) =>
-      Effect.succeed(
-        isProviderNativeSubagentThread(thread) ||
-          thread.handoff?.state === "departing" ||
-          thread.handoff?.state === "departed",
-      );
+      isProviderNativeSubagentThread(thread) ||
+      thread.handoff?.state === "departing" ||
+      thread.handoff?.state === "departed"
+        ? Effect.succeed(true)
+        : scheduledRunGuard(thread);
 
     /**
      * A new destination must exist, be live and belong to the project. An enabled task, new or
@@ -1559,7 +1570,11 @@ export const layer = Layer.effect(
           check.enabled &&
           thread !== null &&
           thread.deletedAt === null &&
-          (yield* refusesScheduledRuns(thread))
+          (yield* refusesScheduledRuns(thread).pipe(
+            Effect.mapError((cause) =>
+              taskError("Could not read the destination thread.", { taskId, cause }),
+            ),
+          ))
         ) {
           return yield* taskError(
             "That thread does not accept scheduled runs, so this task would never run there. Pick another destination, or unbind the task so each run starts its own thread without this conversation, with a prompt that stands on its own.",

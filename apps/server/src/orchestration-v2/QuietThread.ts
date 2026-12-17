@@ -112,7 +112,7 @@ function withoutWorkbenchReview(note: string) {
 
 export const isHandoffChild = Effect.fn("QuietThread.isHandoffChild")(function* (
   parentId: ThreadId | undefined,
-  child: OrchestrationV2AppThread,
+  child: Pick<OrchestrationV2AppThread, "id" | "lineage" | "forkedFrom" | "linkOrigin">,
   projections: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
 ) {
   if (
@@ -131,6 +131,23 @@ export const isHandoffChild = Effect.fn("QuietThread.isHandoffChild")(function* 
     task?.origin === "app_owned" && task.childThreadId === child.id && task.quietDelivery === true
   );
 });
+
+/**
+ * Whether dispatch would refuse a scheduled message into this thread: a protected quiet thread
+ * accepts direct app input only, and a quiet handoff child only its owner's. Built from the
+ * settings read at startup, as the orchestrator's own checks are.
+ */
+export const scheduledRunGuard =
+  (
+    settings: Effect.Success<ReturnType<typeof loadSettings>>,
+    projections: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  ) =>
+  (thread: Pick<OrchestrationV2AppThread, "id" | "lineage" | "forkedFrom" | "linkOrigin">) =>
+    settings === undefined
+      ? Effect.succeed(false)
+      : settings.protectedIds.has(thread.id)
+        ? Effect.succeed(true)
+        : isHandoffChild(settings.handoff?.threadId, thread, projections);
 
 export const childHandoffNote = Effect.fn("QuietThread.childHandoffNote")(function* (
   profile: { readonly threadId: ThreadId; readonly childNote: string } | undefined,

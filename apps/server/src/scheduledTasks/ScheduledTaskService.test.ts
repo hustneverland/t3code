@@ -1580,3 +1580,54 @@ it.effect.each([
       }).pipe(Effect.provide(makeLayer()));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("asks the runtime's guard whether a destination accepts scheduled runs", () =>
+  Effect.gen(function* () {
+    const project = ProjectId.make("project:test");
+    const quiet = ThreadId.make("thread:quiet");
+    const open = ThreadId.make("thread:open");
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(ScheduledTaskService.ScheduledRunGuard, (thread) =>
+            Effect.succeed(thread.id === quiet),
+          ),
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: (threadId) =>
+              Effect.succeed({ ...(threadShell(project) as object), id: threadId } as never),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const save = (id: string, threadId: ThreadId) =>
+        service.upsert({
+          id: ScheduledTaskId.make(id),
+          title: "Follow up",
+          prompt: "Check progress",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: project,
+          threadId,
+          threadMode: "continue",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+      const refused = yield* save("task:quiet", quiet).pipe(Effect.flip);
+      assert.include(refused.message, "does not accept scheduled runs");
+      assert.equal((yield* save("task:open", open)).task.threadId, open);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
