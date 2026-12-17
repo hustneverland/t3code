@@ -98,6 +98,12 @@ const isOrchestratorCommandRejectedError = Schema.is(OrchestratorCommandRejected
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 /** Read-validate-write rounds a settings save or switch makes before reporting a conflict. */
 const SAVE_ATTEMPTS = 3;
+
+/** What one save keeps across its retries. */
+interface UpsertPins {
+  readonly secrets: Map<string, string | undefined>;
+  unbindTarget: ThreadId | null | undefined;
+}
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
 const WEBHOOK_FILTERED_DELIVERY_RETENTION = 20;
@@ -200,6 +206,22 @@ export type WebhookTriggerResult =
 
 const webhookFilters = (filters: ReadonlyArray<ScheduledTaskWebhookFilter> | undefined) =>
   filters?.length ? { filters } : {};
+
+/** JSON with sorted keys and without empty fields, so equal settings compare equal. */
+const canonicalJson = (value: unknown) =>
+  JSON.stringify(value, (_key, field: unknown) =>
+    field !== null && typeof field === "object" && !Array.isArray(field)
+      ? Object.fromEntries(
+          Object.entries(field)
+            .filter(([, entry]) => entry !== undefined && entry !== null)
+            .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+        )
+      : field,
+  );
+
+/** Whether two schedules fire on the same events; a webhook's filters and checks count too. */
+const isSameTrigger = (a: ScheduledTask["schedule"], b: ScheduledTask["schedule"]) =>
+  isSameSchedule(a, b) && (a.type !== "webhook" || canonicalJson(a) === canonicalJson(b));
 
 const decodeTask = Schema.decodeUnknownEffect(ScheduledTask);
 const decodeTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
@@ -755,7 +777,7 @@ export const layer = Layer.effect(
           ${task.runCount},
           ${webhook.token},
           ${webhook.secret}
-        WHERE ${requireExisting ? 0 : 1} = 1
+        WHERE ${requireExisting || expected !== null ? 0 : 1} = 1
            OR EXISTS (SELECT 1 FROM scheduled_tasks WHERE task_id = ${task.id})
         ON CONFLICT (task_id)
         DO UPDATE SET
@@ -805,6 +827,7 @@ export const layer = Layer.effect(
           AND scheduled_tasks.thread_id IS ${expected?.thread_id ?? null}
           AND scheduled_tasks.thread_mode IS ${expected?.thread_mode ?? null}
           AND scheduled_tasks.enabled IS ${expected?.enabled ?? null}
+          AND scheduled_tasks.schedule_json IS ${expected?.schedule_json ?? null}
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
@@ -813,11 +836,11 @@ export const layer = Layer.effect(
         Effect.flatMap((rows) =>
           rows.length > 0
             ? Effect.succeed("saved" as const)
-            : // Nothing written: the row is gone (a required edit of a deleted task), or it
-              // changed since this save read it.
+            : // Nothing written: the row changed since this save read it, or it is gone. A
+              // required edit of a deleted task fails; a create read again from no row.
               taskRowExists(task.id).pipe(
                 Effect.flatMap((exists) =>
-                  exists
+                  exists || !requireExisting
                     ? Effect.succeed("conflict" as const)
                     : taskError("Schedule task not found.", { taskId: task.id }),
                 ),
@@ -1662,14 +1685,18 @@ export const layer = Layer.effect(
           ? scheduledTaskIdForCommand(input.commandId)
           : ScheduledTaskId.make(`scheduled-task:${uuid}`));
       // Secret refs are one-use, so a retried attempt reuses what an earlier attempt consumed.
-      const consumedSecrets = new Map<string, string | undefined>();
+      // An unbind clears the thread the first attempt read, not one bound since then.
+      const pinned: UpsertPins = { secrets: new Map(), unbindTarget: undefined };
       for (let attempt = 1; ; attempt++) {
-        const saved = yield* upsertAttempt(input, id, now, consumedSecrets);
+        const saved = yield* upsertAttempt(input, id, now, pinned);
         if (saved !== null) return saved;
         if (attempt >= SAVE_ATTEMPTS) {
-          return yield* taskError("The task changed while it was being saved. Try again.", {
-            taskId: id,
-          });
+          return yield* taskError(
+            pinned.secrets.size > 0
+              ? "The task changed while it was being saved. Try again with a new signing secret request; this one was used."
+              : "The task changed while it was being saved. Try again.",
+            { taskId: id },
+          );
         }
       }
     });
@@ -1679,16 +1706,22 @@ export const layer = Layer.effect(
       input: Parameters<ScheduledTaskService["Service"]["upsert"]>[0],
       id: ScheduledTaskId,
       now: DateTime.Zoned,
-      consumedSecrets: Map<string, string | undefined>,
+      pinned: UpsertPins,
     ) {
+      const consumedSecrets = pinned.secrets;
       // Look up by the *resolved* id so idempotent creates (commandId replays)
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
       const stored = yield* findTaskWithRow(id);
       const existingTask = stored?.task ?? null;
       const threadMode = resolveThreadMode(input, existingTask);
-      const keptThreadId =
-        input.threadId ?? (input.unbindThread === true ? null : (existingTask?.threadId ?? null));
+      const storedThreadId = existingTask?.threadId ?? null;
+      if (input.unbindThread === true && pinned.unbindTarget === undefined) {
+        pinned.unbindTarget = storedThreadId;
+      }
+      // A thread bound after the first read (by a first run or another client) is kept.
+      const unbinding = input.unbindThread === true && storedThreadId === pinned.unbindTarget;
+      const keptThreadId = input.threadId ?? (unbinding ? null : storedThreadId);
       // A bound thread belongs to its project, so moving the task leaves it for a new one.
       const movedOffThread =
         existingTask !== null &&
@@ -1740,7 +1773,13 @@ export const layer = Layer.effect(
         yield* requireDestinationThread(threadId, input.projectId, id, {
           changed: destinationChanged,
           enabled: input.enabled,
-          activating: input.enabled && !scheduleUnchanged,
+          activating:
+            input.enabled &&
+            !(
+              existingTask !== null &&
+              existingTask.enabled &&
+              isSameTrigger(existingTask.schedule, schedule)
+            ),
         });
       }
       // Refused on save rather than at run time; a disabled task can still be saved, so one
@@ -1826,7 +1865,7 @@ export const layer = Layer.effect(
         stored?.row ?? null,
         input.requireExisting === true,
         scheduleUnchanged ? existingTask.schedule : null,
-        threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
+        threadId === null && unbinding ? (pinned.unbindTarget ?? null) : null,
         webhook,
       );
       if (outcome === "conflict") return null;

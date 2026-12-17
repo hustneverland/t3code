@@ -1512,6 +1512,21 @@ it.effect("does not start a task on a thread that is gone or archived", () =>
       yield* setShell(null);
       assert.equal((yield* save({ title: "Again" }).pipe(Effect.flip)).message, gone);
       assert.deepEqual(yield* stored, [true, destination, "Renamed"]);
+
+      // A webhook on an archived thread keeps title edits, but not wider filters.
+      const pullRequests = {
+        type: "webhook",
+        filters: [{ path: "headers.x-github-event", op: "equals", value: "pull_request" }],
+      } as const;
+      yield* setShell(threadShell(project));
+      yield* save({ schedule: pullRequests });
+      yield* setShell(threadShell(project, { archivedAt }));
+      yield* save({ title: "Hook", schedule: { type: "webhook" } });
+      assert.deepEqual(yield* stored, [true, destination, "Hook"]);
+      assert.equal(
+        (yield* save({ schedule: { type: "webhook", filters: [] } }).pipe(Effect.flip)).message,
+        archived,
+      );
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
@@ -1521,11 +1536,15 @@ it.effect("validates the destination the write actually enables when another sav
     const sql = yield* SqlClient.SqlClient;
     const project = ProjectId.make("project:test");
     const live = ThreadId.make("thread:live");
+    const other = ThreadId.make("thread:other-live");
+    const archivable = ThreadId.make("thread:archived-later");
     const blocked = ThreadId.make("thread:provider-subagent");
     const refusal =
       "That thread does not accept scheduled runs, so this task would never run there. Pick another destination, or unbind the task so each run starts its own thread without this conversation, with a prompt that stands on its own.";
     const shells = new Map<ThreadId, never>([
       [live, threadShell(project)],
+      [other, threadShell(project)],
+      [archivable, threadShell(project)],
       [
         blocked,
         threadShell(project, {
@@ -1635,6 +1654,57 @@ it.effect("validates the destination the write actually enables when another sav
         [true, live, "Renamed elsewhere"],
       );
       assert.deepEqual(yield* stored(switched), [true, live, "Renamed elsewhere"]);
+
+      // A title save that read the old schedule must not restore it over a new one that another
+      // client saved before archiving the thread.
+      const rescheduled = ScheduledTaskId.make("task:race-schedule");
+      yield* save(rescheduled, { threadId: archivable, threadMode: "continue" });
+      yield* Ref.set(
+        midSave,
+        sql`UPDATE scheduled_tasks SET schedule_json = '{"type":"interval","everyMs":120000}' WHERE task_id = ${rescheduled}`.pipe(
+          Effect.orDie,
+          Effect.andThen(
+            Effect.sync(() =>
+              shells.set(
+                archivable,
+                threadShell(project, { archivedAt: "2026-11-05T00:00:00.000Z" }),
+              ),
+            ),
+          ),
+        ),
+      );
+      assert.equal(
+        (yield* save(rescheduled, {
+          title: "Renamed",
+          threadId: archivable,
+          threadMode: "continue",
+        }).pipe(Effect.flip)).message,
+        "That thread is archived. Unarchive it or pick another destination.",
+      );
+      const kept = (yield* service.list()).tasks.find((task) => task.id === rescheduled);
+      assert.deepEqual(kept?.schedule, { type: "interval", everyMs: 120_000 });
+
+      // A replayed save whose row is deleted mid-save starts over from no row, so it does not
+      // bring back the deleted task's archived thread.
+      const replayed = ScheduledTaskId.make("task:race-deleted");
+      yield* save(replayed, { threadId: other, threadMode: "continue" });
+      yield* Ref.set(
+        midSave,
+        sql`DELETE FROM scheduled_tasks WHERE task_id = ${replayed}`.pipe(Effect.orDie),
+      );
+      yield* save(replayed, { title: "Replayed" });
+      assert.deepEqual(yield* stored(replayed), [true, null, "Replayed"]);
+
+      // An unbind that read one thread keeps a thread bound meanwhile by a first run.
+      const unbound = ScheduledTaskId.make("task:race-unbind");
+      yield* save(unbound, { threadId: live, threadMode: "continue" });
+      yield* Ref.set(midSave, rebind(unbound, other));
+      const kept2 = yield* save(unbound, { unbindThread: true });
+      assert.equal(kept2.task.threadId, other);
+      assert.deepEqual(yield* stored(unbound), [true, other, "Follow up"]);
+      // With nothing bound meanwhile, the unbind clears it.
+      yield* save(unbound, { unbindThread: true });
+      assert.deepEqual(yield* stored(unbound), [true, null, "Follow up"]);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
