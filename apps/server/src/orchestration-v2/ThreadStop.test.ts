@@ -27,6 +27,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import { EventSinkV2 } from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -2095,6 +2096,17 @@ it.effect(
       });
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       yield* worker.drain();
+      // The parent reacts to subagent.updated on a separate fiber after the worker drains.
+      const sink = yield* EventSinkV2;
+      yield* sink.stream({ threadId: parentThreadId, eventType: "subagent.updated" }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "subagent.updated" &&
+            event.payload.id === task.id &&
+            event.payload.status === "completed",
+        ),
+        Stream.runHead,
+      );
       assert.deepEqual(yield* statuses, {
         row: "completed",
         native: "interrupted",

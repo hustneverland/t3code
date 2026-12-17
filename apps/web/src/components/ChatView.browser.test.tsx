@@ -58,6 +58,9 @@ import {
 } from "../../test/fakeEnvironment";
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 
+// The personal build hides forge integrations. This suite exercises the Linear badge.
+vi.mock("@t3tools/shared/forgeFeatures", () => ({ FORGE_FEATURES_ENABLED: true }));
+
 const PNG = Uint8Array.from(
   atob(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",

@@ -2181,7 +2181,17 @@ it.effect("starts, finishes and follows up a task without reading the parent's h
       "attempts",
       "providerThreads",
     ]);
-    const parentRun = parent.runs[0]!;
+    // Reserve earlier ordinals for the completed history inserted in the replay below.
+    const historySize = 300;
+    const parentRun = { ...parent.runs[0]!, ordinal: historySize + 1 };
+    yield* projections.apply({
+      id: EventId.make("event:long-parent:ordinal"),
+      type: "run.updated",
+      threadId: parentThreadId,
+      runId: parentRun.id,
+      occurredAt: now,
+      payload: parentRun,
+    });
     const providerTurnId = ProviderTurnId.make("provider-turn:long-parent");
     const nativeRef = (nativeId: string) => ({
       driver: adapter.driver,
@@ -2360,10 +2370,12 @@ it.effect("starts, finishes and follows up a task without reading the parent's h
         column === key || renamed.includes(column)
           ? `CASE WHEN ${column} = '${parentThreadId}' THEN ${column} ELSE ${column} || ':history:' || history.n END`
           : column === "ordinal"
-            ? "ordinal + history.n"
+            ? table === "runs"
+              ? "ordinal - history.n"
+              : "ordinal + history.n"
             : column,
       );
-      copy.exec(`WITH RECURSIVE history(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM history WHERE n < 300)
+      copy.exec(`WITH RECURSIVE history(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM history WHERE n < ${historySize})
         INSERT INTO ${name} (${columns.join(", ")})
         SELECT ${values.join(", ")} FROM ${name}, history
         WHERE '${parentThreadId}' IN (${columns.filter((column) => column.endsWith("thread_id")).join(", ")})`);
@@ -2380,7 +2392,8 @@ it.effect("starts, finishes and follows up a task without reading the parent's h
     copy.exec(`UPDATE orchestration_v2_projection_runs
       SET status = 'completed', completed_at = requested_at WHERE run_id LIKE '%:history:%'`);
     addHistory("run_attempts", "attempt_id", ["run_id"]);
-    addHistory("messages", "message_id");
+    // A past question belongs to its own run, not another steer of the current run.
+    addHistory("messages", "message_id", ["run_id"]);
     addHistory("provider_turns", "provider_turn_id", ["run_attempt_id"]);
     assert.isAtMost(readSteps(), shortSteps * 1.1);
   }).pipe(Effect.provide(layerTest)),
