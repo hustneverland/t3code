@@ -250,6 +250,41 @@ function withFakeCodexEnv<A, E, R>(
 }
 
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
+  it.effect("isolates delivery review and fails closed when MCP cannot be disabled", () =>
+    Effect.gen(function* () {
+      const output = {
+        verdict: "misassigned",
+        quote: "one setup",
+        checks: ["wrong owner"],
+        answer: "Only one setup.",
+      };
+      const request = {
+        cwd: process.cwd(),
+        prompt: "Review this delivery.",
+        modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+      };
+      const result = yield* withFakeCodexEnv(
+        {
+          output: JSON.stringify(output),
+          models: [request.modelSelection.model],
+          requireArg: "features.shell_tool=false",
+          requireReasoningEffort: "medium",
+          mcpServers: [{ name: "mail", enabled: true }],
+          requireMcpServersOff: ["mail"],
+        },
+        (generation) => generation.reviewDelivery!(request),
+      );
+      expect(result).toEqual(output);
+      for (const config of [{ mcpServers: 1 }, { models: ["unrelated"] }]) {
+        const refused = yield* withFakeCodexEnv(
+          { output: JSON.stringify(output), ...config },
+          (generation) => generation.reviewDelivery!(request).pipe(Effect.flip),
+        );
+        expect(refused.operation).toBe("reviewDelivery");
+      }
+    }),
+  );
+
   it.effect.each(["exec", "mcp list"] as const)(
     "kills a stalled %s CLI when its request is interrupted",
     (command) =>

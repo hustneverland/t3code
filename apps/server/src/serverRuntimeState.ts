@@ -9,7 +9,14 @@ import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassifica
 import packageJson from "../package.json" with { type: "json" };
 import type * as ServerConfig from "./config.ts";
 
+export const localDeliveryEnabled = (home: string | undefined, dbPath: string) =>
+  Boolean(home && dbPath === home.replace(/\/+$/, "") + "/.t3/userdata/statev2.sqlite");
+
+export const deliveryReviewEnabled = (environment: NodeJS.ProcessEnv) =>
+  environment.T3CODE_DISABLE_NATIVE_DELIVERY_REVIEW !== "1";
+
 export const PersistedServerRuntimeState = Schema.Struct({
+  nativeDeliveryReview: Schema.optional(Schema.Boolean),
   version: Schema.Literal(1),
   pid: Schema.Int,
   ownerId: Schema.optional(Schema.String),

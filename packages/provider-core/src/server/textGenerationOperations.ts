@@ -19,6 +19,13 @@ import {
   sanitizeThreadTitle,
 } from "./textGenerationUtils.ts";
 
+const DeliveryReviewOutput = Schema.Struct({
+  verdict: Schema.Literals(["ok", "omitted", "misassigned"]),
+  checks: Schema.Array(Schema.String),
+  quote: Schema.String,
+  answer: Schema.String,
+});
+
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 
 export type Operation = keyof ProviderTextGeneration;
@@ -90,7 +97,11 @@ export const generatedThreadTitle = (raw: string) => {
     : Effect.succeed(title);
 };
 
-export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
+export function fromRunner(
+  name: string,
+  run: Runner,
+  options?: { readonly isolatedReview: true },
+): ProviderTextGeneration {
   const generateCommitMessage: ProviderTextGeneration["generateCommitMessage"] = Effect.fn(
     `${name}.generateCommitMessage`,
   )(function* (input) {
@@ -202,6 +213,12 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
   });
 
   return {
+    ...(options?.isolatedReview
+      ? {
+          reviewDelivery: (input) =>
+            run({ ...input, operation: "reviewDelivery", outputSchema: DeliveryReviewOutput }),
+        }
+      : {}),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

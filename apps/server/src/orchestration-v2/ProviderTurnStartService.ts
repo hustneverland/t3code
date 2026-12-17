@@ -76,6 +76,10 @@ import {
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
+import * as DeliveryReview from "./DeliveryReview.ts";
+import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
+import { deliveryReviewEnabled, localDeliveryEnabled } from "../serverRuntimeState.ts";
+import { ThreadCommandExecutor } from "./ThreadCommandExecutor.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -407,6 +411,8 @@ export const layer: Layer.Layer<
   | FileSystem.FileSystem
   | Path.Path
   | ServerConfig.ServerConfig
+  | ProviderInstanceRegistry
+  | ThreadCommandExecutor
   | ServerSettings.ServerSettingsService
   | GitWorkflowService.GitWorkflowService
   | ProjectService.ProjectService
@@ -434,7 +440,12 @@ export const layer: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const startupProfile = yield* QuietThread.loadHandoff();
     const home = yield* HostProcess.HomeDirectory;
+    const serverConfig = yield* ServerConfig.ServerConfig;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const delivery = yield* DeliveryReview.make();
+    const nativeReview =
+      localDeliveryEnabled(home, serverConfig.dbPath) &&
+      deliveryReviewEnabled(yield* HostProcess.Environment);
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
@@ -1439,6 +1450,16 @@ export const layer: Layer.Layer<
             providerMessage,
             projectionStore,
           );
+      const reviewSelection =
+        nativeReview &&
+        !slashCommand &&
+        !manualResume &&
+        !run.restartContinuationOfRunId &&
+        !run.outputSchema &&
+        !projection.thread.linkOrigin &&
+        DeliveryReview.direct(providerMessage)
+          ? DeliveryReview.reviewModel(session.driver, run.modelSelection)
+          : undefined;
       const turnNote = [
         restartCancelledWork.length === 0
           ? ""
@@ -2359,6 +2380,7 @@ export const layer: Layer.Layer<
       };
       const runningRun: OrchestrationV2Run = {
         ...run,
+        ...(reviewSelection ? { deliveryReviewOwner: "native" as const } : {}),
         status: "running",
         startedAt: run.startedAt ?? now,
       };
@@ -2775,6 +2797,19 @@ export const layer: Layer.Layer<
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
       return runExecution.startRootRun({
+        ...(reviewSelection
+          ? {
+              deliveryReview: delivery.forTurn({
+                modelSelection: reviewSelection,
+                thread: projection.thread,
+                run: runningRun,
+                attemptId: attempt.id,
+                providerSessionId,
+                driver: session.driver,
+                cwd: resolvedRuntimePolicy.cwd ?? serverConfig.stateDir,
+              }),
+            }
+          : {}),
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,

@@ -894,6 +894,8 @@ export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
+  /** Set only by the server. Old consumers must not reopen a native turn after a restart. */
+  deliveryReviewOwner: Schema.optional(Schema.Literal("native")),
   threadId: ThreadId,
   ordinal: PositiveInt,
   providerInstanceId: ProviderInstanceId,
@@ -1861,6 +1863,33 @@ export type OrchestrationV2ModelSwitch = typeof OrchestrationV2ModelSwitch.Type;
 
 const AssistantMessagePhase = Schema.Literals(["commentary", "partial_answer", "final_answer"]);
 
+// No prompt, prediction or draft is copied into the audit marker.
+const DeliveryReview = Schema.optional(
+  Schema.Struct({
+    before: Schema.Literals([
+      "inline",
+      "receipt",
+      "checked",
+      "correct",
+      "work",
+      "unavailable",
+      "superseded",
+    ]),
+    origin: Schema.Literals(["direct", "delegated", "return"]),
+    replaced: Schema.optional(
+      Schema.Struct({ sha256: Schema.String, originalLength: NonNegativeInt }),
+    ),
+    runtimeMode: RuntimeMode,
+    interactionMode: ProviderInteractionMode,
+    supplement: Schema.optional(
+      Schema.Struct({
+        verdict: Schema.Literals(["correct", "work"]),
+        originalLength: NonNegativeInt,
+      }),
+    ),
+  }),
+);
+
 const OrchestrationV2TurnItemBaseFields = {
   /** Wire-only cursor for collapsed work; persisted items keep their complete history. */
   deferredWork: Schema.optionalKey(
@@ -2040,6 +2069,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("assistant_message"),
+    deliveryReview: DeliveryReview,
     phase: Schema.optional(AssistantMessagePhase),
     /** The provider sent this mid-turn, apart from the turn's answer. */
     delivery: Schema.optional(Schema.Literal("async")),
@@ -2966,6 +2996,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("assistant_message"),
+    deliveryReview: DeliveryReview,
     phase: Schema.optional(AssistantMessagePhase),
     /** The provider sent this mid-turn, apart from the turn's answer. */
     delivery: Schema.optional(Schema.Literal("async")),

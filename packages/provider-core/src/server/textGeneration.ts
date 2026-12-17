@@ -118,7 +118,20 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface DeliveryReviewResult {
+  readonly verdict: "ok" | "omitted" | "misassigned";
+  readonly checks: ReadonlyArray<string>;
+  readonly quote: string;
+  readonly answer: string;
+}
+
 export interface ProviderTextGeneration {
+  readonly reviewDelivery?: (input: {
+    cwd: string;
+    prompt: string;
+    modelSelection: ModelSelection;
+  }) => Effect.Effect<DeliveryReviewResult, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

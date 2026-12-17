@@ -23,6 +23,7 @@ import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts"
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { FORGE_FEATURES_ENABLED } from "@t3tools/shared/forgeFeatures";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { deliveryReviewEnabled, localDeliveryEnabled } from "./serverRuntimeState.ts";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
@@ -1075,7 +1076,14 @@ const layerMakeServer = Layer.unwrap(
           managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
         });
         yield* ownership
-          .publish(state)
+          .publish(
+            localDeliveryEnabled(yield* HostProcess.HomeDirectory, config.dbPath)
+              ? {
+                  ...state,
+                  nativeDeliveryReview: deliveryReviewEnabled(yield* HostProcess.Environment),
+                }
+              : state,
+          )
           .pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Failed to persist server runtime state", { cause }),

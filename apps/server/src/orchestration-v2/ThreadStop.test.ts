@@ -38,6 +38,8 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { OrchestrationEffectRequestV2 } from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as QuietThread from "./QuietThread.ts";
+import { direct } from "./DeliveryReview.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -827,6 +829,45 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
         stopped.runs.filter((run) => run.status === "queued").map((run) => run.queueHeld),
         [true, true],
       );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  { createdBy: "user", creationSource: "server" },
+  { createdBy: "agent", creationSource: "mcp" },
+] as const)(
+  "authenticated CLI dispatch via $creationSource releases the queue without owner review",
+  ({ createdBy, creationSource }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:feeder-release");
+      yield* createWatchingThread(threadId, 6);
+      yield* send(threadId, "active", "start_immediately");
+      yield* send(threadId, "queued", "queue_after_active");
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("feeder-stop"),
+        threadId,
+      });
+      assert.deepEqual((yield* threadState(threadId)).runs, ["interrupted", "queued:held"]);
+      const commandId = CommandId.make("feeder-send");
+      const messageId = MessageId.make("message:feeder");
+      yield* orchestrator
+        .dispatch({
+          type: "message.dispatch",
+          commandId,
+          threadId,
+          messageId,
+          text: "Local notification",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy,
+          creationSource,
+        })
+        .pipe(QuietThread.fromClient({ subject: "cli-issued-session" }, commandId));
+      assert.deepEqual((yield* threadState(threadId)).runs, ["interrupted", "queued", "starting"]);
+      const { messages } = yield* orchestrator.getThreadProjection(threadId);
+      assert.isFalse(direct(messages.find((m) => m.id === messageId)!));
     }).pipe(Effect.provide(layerTest)),
 );
 

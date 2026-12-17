@@ -131,6 +131,38 @@ const reviewGuideInput = {
 };
 
 it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
+  it.effect("isolates delivery review and admits only the automatic Claude group", () =>
+    Effect.gen(function* () {
+      const result = { verdict: "ok", checks: ["covered"], quote: "", answer: "" };
+      const invoke = (
+        model: string,
+        argsMustContain = "--setting-sources  --disable-slash-commands",
+      ) =>
+        withFakeClaudeEnv(
+          {
+            output: JSON.stringify({ structured_output: result }),
+            claudeConfig: { customModels: ["group/claude-auto-opus"] },
+            cwdMustNotBe: process.cwd(),
+            argsMustContain,
+            argsMustNotContain: "--effort low",
+          },
+          (generation) =>
+            generation.reviewDelivery!({
+              cwd: process.cwd(),
+              prompt: "Review this delivery.",
+              modelSelection: createModelSelection(ProviderInstanceId.make("claudeAgent"), model),
+            }),
+        );
+      expect(yield* invoke("group/claude-auto-opus")).toEqual(result);
+      expect(
+        yield* invoke("group/claude-auto-opus", "--model group/claude-auto-opus --effort medium"),
+      ).toEqual(result);
+      expect(yield* invoke(SYNTHETIC_CLAUDE_STANDARD_MODEL).pipe(Effect.flip)).toMatchObject({
+        operation: "reviewDelivery",
+      });
+    }),
+  );
+
   it.effect("reads a relative settings path for a review guide from the project folder", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
