@@ -15,13 +15,19 @@ import {
   resolveOwnerInboxThreadState,
   type WaitingInboxSource,
 } from "@t3tools/client-runtime/state/unified-inbox";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest for a stable alert id.
+import * as NodeCrypto from "node:crypto";
+
 import {
   type AuthSessionId,
+  type CenterApprovalCard,
   type EnvironmentId,
   isListedThreadLineage,
   type OrchestrationV2ThreadShell,
+  PERSONAL_NOTIFICATION_CENTER_THREAD,
   PersonalNotificationEvents,
   PersonalNotificationSnapshot,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -51,6 +57,33 @@ const decodeFeed = Schema.decodeUnknownEffect(
 );
 
 const sameSnapshot = Schema.toEquivalence(PersonalNotificationSnapshot);
+
+type PersonalNotificationEvent = PersonalNotificationSnapshot["events"][number];
+const MAX_EVENTS = 50;
+const MAX_TITLE = 100;
+
+/**
+ * One alert per pending center card. The id stays the same while the card is pending, so the
+ * phone shows it once; it leaves the feed once the center no longer lists the card, which takes
+ * the phone's alert down. The card is decided in DingTalk; the alert only opens the inbox.
+ */
+function centerCardEvents(cards: ReadonlyArray<CenterApprovalCard>): PersonalNotificationEvent[] {
+  return cards.map((card) => {
+    const title = `中心审批：${card.title}`.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+    return {
+      id: NodeCrypto.createHash("sha256").update(`center-card:${card.cardId}`).digest("hex"),
+      threadId: ThreadId.make(PERSONAL_NOTIFICATION_CENTER_THREAD),
+      kind: "approval",
+      // At most 100 UTF-16 units, without splitting a surrogate pair.
+      title:
+        title.length <= MAX_TITLE
+          ? title
+          : Array.from(title.slice(0, MAX_TITLE + 1))
+              .slice(0, -1)
+              .join(""),
+    };
+  });
+}
 
 function listedThreads(environmentId: EnvironmentId, rows: readonly OrchestrationV2ThreadShell[]) {
   const requests = pendingSubagentRequestsByThread(rows);
@@ -137,21 +170,27 @@ const make = Effect.gen(function* () {
         });
         cache = { sequence, threads: listedThreads(environmentId, shell.threads) };
       }
+      const approvalCards = (yield* center.current).cards;
       const counts = notificationCounts(
         cache.threads,
         {
           environmentId,
           decisionRequests: yield* decisions.listOpen,
-          approvalCards: (yield* center.current).cards,
+          approvalCards,
         },
         DateTime.formatIso(DateTime.makeUnsafe(now)),
       );
-      return { environmentId, counts, events: feed.events };
+      // The local watcher never names a center card, so the two lists cannot overlap.
+      const events = centerCardEvents(approvalCards).concat(feed.events).slice(0, MAX_EVENTS);
+      return { environmentId, counts, events };
     },
     Effect.orElseSucceed(() => null),
   );
 
   const open = Effect.fn("PersonalNotifications.open")(function* (session: AuthSessionId) {
+    // Right after a restart the cards are not read yet. A first snapshot without them would
+    // make the phone forget it already showed them, and show them again once they are read.
+    if ((yield* center.current).sync.syncedAt === null) yield* center.refresh;
     const first = yield* read();
     if (first === null) return null;
     const offered = new Set<string>();
