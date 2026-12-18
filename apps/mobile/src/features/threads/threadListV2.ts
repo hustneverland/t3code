@@ -49,6 +49,7 @@ import {
   sortSettledThreads,
 } from "@t3tools/client-runtime/state/thread-sort";
 import {
+  approvalCardApproveUrl,
   buildWaitingItems,
   centerSyncStatus,
   inboxFailureAt,
@@ -792,13 +793,18 @@ export interface ThreadListV2DecisionRequestListItem {
   readonly waitedLabel: string;
 }
 
-/** A duty center approval card. Read-only: it is decided in DingTalk. */
+/**
+ * A duty center approval card. Read-only: it is decided in DingTalk or on the center's own
+ * approval page, which this app only opens in the system browser.
+ */
 export interface ThreadListV2ApprovalCardListItem {
   readonly type: "v2-approval-card";
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly card: CenterApprovalCard;
   readonly tagLabel: string;
+  /** The center's approval page, on the list's clock: null without a link or past the deadline. */
+  readonly approveUrl: string | null;
   readonly sourceLabels: ReadonlyArray<string>;
   readonly recommendation: string | null;
   /** The thread that raised the same decision, when one did. */
@@ -1330,6 +1336,7 @@ export function buildThreadListV2ListItems(input: {
           tagLabel: resolve(
             msg`Approval card · ${{ timeLeft: approvalCardTimeLeftLabel(entry.card.expiresAt, labelNowMs, resolve) }}`,
           ),
+          approveUrl: approvalCardApproveUrl(entry.card, labelNowMs),
           sourceLabels: entry.sources.map((source) =>
             source.kind === "dingtalk"
               ? resolve(msg("DingTalk card"))

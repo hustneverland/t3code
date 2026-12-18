@@ -402,6 +402,39 @@ it("leaves an approval card to DingTalk: it copies the command and offers no ans
   );
 });
 
+it("opens the center's approval page in a new tab, and offers no answer of its own", async () => {
+  const approveUrl = "https://approve.shiyanjia.com/a/card-3868?v=view-code";
+  const [card] = snapshot().approvalCards;
+  using _setup = setup({ snapshot: snapshot({ approvalCards: [{ ...card!, approveUrl }] }) });
+  using open = vi.spyOn(window, "open").mockReturnValue(null);
+  await using screen = await render(sidebar(), { locale: "zh" });
+
+  const shown = screen.getByTestId("sidebar-inbox-approval");
+  await expect.element(shown.getByRole("button", { name: "去审批" })).toBeVisible();
+  // Two ways out, both elsewhere: the approval page and DingTalk. Nothing here decides.
+  expect(shown.getByRole("button").all()).toHaveLength(2);
+  await press(shown.getByRole("button", { name: "去审批" }));
+  expect(open).toHaveBeenCalledExactlyOnceWith(approveUrl, "_blank", "noopener,noreferrer");
+  expect(_setup.send).not.toHaveBeenCalled();
+});
+
+it("shows no approval page button once the card's deadline has passed", async () => {
+  const [card] = snapshot().approvalCards;
+  using _setup = setup({
+    snapshot: snapshot({
+      approvalCards: [
+        { ...card!, expiresAt: at(39), approveUrl: "https://approve.shiyanjia.com/a/card-3868" },
+      ],
+    }),
+  });
+  await using screen = await render(sidebar());
+
+  const shown = screen.getByTestId("sidebar-inbox-approval");
+  await expect.element(shown).toMatchTextContent("Expired");
+  await expect.element(shown.getByRole("button", { name: "Decide in DingTalk" })).toBeVisible();
+  expect(shown.getByRole("button", { name: "Open approval page" }).all()).toHaveLength(0);
+});
+
 it("omits the waiting header when nothing waits, including while searching", async () => {
   using _setup = setup({ threads: [ownerIdle, background], snapshot: null });
   await using screen = await render(sidebar());

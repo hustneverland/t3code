@@ -3412,6 +3412,38 @@ describe("Unified inbox", () => {
     ]);
   });
 
+  it("offers the center's approval page only while a card carries one and is not past due", () => {
+    const withLink = (inboxId: number, expiresAt: string, approveUrl?: string) => ({
+      ...card(inboxId, expiresAt),
+      ...(approveUrl === undefined ? {} : { approveUrl }),
+    });
+    const layout = build({
+      inboxes: [
+        inbox({
+          decisionRequests: [],
+          approvalCards: [
+            withLink(1, "2026-06-02T00:30:00.000Z", "https://approve.shiyanjia.com/a/ac-1?v=x"),
+            withLink(2, "2026-06-02T00:30:00.000Z"),
+            withLink(3, "2026-06-02T00:30:00.000Z", "http://approve.shiyanjia.com/a/ac-3"),
+            // Past due on the list's clock, though the last read still listed it.
+            withLink(4, "2026-06-01T23:59:00.000Z", "https://approve.shiyanjia.com/a/ac-4"),
+          ],
+        }),
+      ],
+    });
+    const links = Object.fromEntries(
+      list(layout).flatMap((item) =>
+        item.type === "v2-approval-card" ? [[item.card.inboxId, item.approveUrl]] : [],
+      ),
+    );
+    expect(links).toEqual({
+      1: "https://approve.shiyanjia.com/a/ac-1?v=x",
+      2: null,
+      3: null,
+      4: null,
+    });
+  });
+
   it("keeps a failed initial sync visible even with an empty collapsed shelf", () => {
     const layout = build({
       threads: [],

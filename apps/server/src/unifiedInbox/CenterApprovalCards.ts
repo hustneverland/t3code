@@ -41,7 +41,40 @@ const CenterCardRow = Schema.Struct({
   status: Schema.String,
   expires_at: Schema.String,
   created_at: Schema.String,
+  // Checked by `allowedApproveUrl`, not here: a bad link must drop only itself, not the list.
+  approve_url: Schema.optional(Schema.Unknown),
 });
+
+/** Where the center's approval page may live unless `DUTY_CENTER_APPROVE_HOSTS` says otherwise. */
+const DEFAULT_APPROVE_HOSTS: ReadonlySet<string> = new Set(["approve.shiyanjia.com"]);
+
+/**
+ * The approval page hosts this server will link to: `DUTY_CENTER_APPROVE_HOSTS`, a comma
+ * separated list of host names (with `:port` when not 443), or the default when it is unset.
+ * Set to an empty value, it allows none, which turns the button off.
+ */
+export function approveHostsFrom(value: string | undefined): ReadonlySet<string> {
+  if (value === undefined) return DEFAULT_APPROVE_HOSTS;
+  return new Set(
+    value
+      .split(",")
+      .map((host) => host.trim().toLowerCase())
+      .filter((host) => host !== ""),
+  );
+}
+
+/**
+ * The center's approval link, if it is one this server may hand to a browser: https, no user
+ * name or password, and on an allowed host. Anything else, including a link a tampered center
+ * row points at another site, is dropped, so the card shows no button.
+ */
+export function allowedApproveUrl(raw: unknown, hosts: ReadonlySet<string>): string | null {
+  if (typeof raw !== "string" || !URL.canParse(raw)) return null;
+  const url = new URL(raw);
+  if (url.protocol !== "https:" || url.username !== "" || url.password !== "") return null;
+  if (!hosts.has(url.host.toLowerCase())) return null;
+  return url.href;
+}
 const CenterCardsResponse = Schema.Struct({ items: Schema.Array(CenterCardRow) });
 const decodeCardsResponse = HttpClientResponse.schemaBodyJson(CenterCardsResponse);
 
@@ -95,6 +128,7 @@ function isoOrNull(value: string): string | null {
 function presentCenterCards(
   rows: ReadonlyArray<typeof CenterCardRow.Type>,
   now: string,
+  approveHosts: ReadonlySet<string>,
 ): ReadonlyArray<CenterApprovalCard> {
   return rows
     .flatMap((row) => {
@@ -102,6 +136,7 @@ function presentCenterCards(
       const createdAt = isoOrNull(row.created_at);
       if (row.status !== "pending" || expiresAt === null || createdAt === null) return [];
       if (expiresAt <= now) return [];
+      const approveUrl = allowedApproveUrl(row.approve_url, approveHosts);
       return [
         {
           cardId: row.card_id,
@@ -111,6 +146,7 @@ function presentCenterCards(
           options: row.options_json.map(({ key, label }) => ({ key, label })),
           expiresAt,
           createdAt,
+          ...(approveUrl === null ? {} : { approveUrl }),
         } satisfies CenterApprovalCard,
       ];
     })
@@ -176,7 +212,8 @@ const make = Effect.gen(function* () {
     if (changed) yield* PubSub.publish(changes, next);
   });
 
-  // GET only. Deciding a card is DingTalk's job; this server holds no credential that may.
+  // GET only. Deciding a card is DingTalk's or the center's approval page's job; this server
+  // holds no credential that may, and only passes the page's address on.
   const getCards = <A, E>(
     center: { readonly url: URL; readonly token: string },
     params: Record<string, string>,
@@ -222,7 +259,11 @@ const make = Effect.gen(function* () {
       });
     }
     yield* publish({
-      cards: presentCenterCards(result.success.items, now),
+      cards: presentCenterCards(
+        result.success.items,
+        now,
+        approveHostsFrom(env.DUTY_CENTER_APPROVE_HOSTS),
+      ),
       sync: { configured: true, syncedAt: now, failing: false },
     });
   }).pipe(refreshLock.withPermits(1), Effect.withSpan("CenterApprovalCards.refresh"));

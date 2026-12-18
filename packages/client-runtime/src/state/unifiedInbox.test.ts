@@ -13,6 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { isOwnerThread } from "./ownerThreads.ts";
 import {
+  approvalCardApproveUrl,
   buildWaitingItems,
   hasUnseenAnswer,
   hasUnseenUserRunFailure,
@@ -483,5 +484,36 @@ describe("buildWaitingItems", () => {
 
   it("is empty when nothing waits", () => {
     expect(buildWaitingItems({ threads: [], inboxes: [] })).toEqual([]);
+  });
+});
+
+describe("approvalCardApproveUrl", () => {
+  const pending = (overrides: Partial<CenterApprovalCard> = {}): CenterApprovalCard => ({
+    cardId: "ac-1",
+    inboxId: 1,
+    title: "Release",
+    summary: "",
+    options: [],
+    expiresAt: at(30),
+    createdAt: at(0),
+    ...overrides,
+  });
+  const now = Date.parse(at(10));
+
+  it("opens the center's page for a pending card that carries one", () => {
+    expect(
+      approvalCardApproveUrl(pending({ approveUrl: "https://approve.example/a/ac-1?v=x" }), now),
+    ).toBe("https://approve.example/a/ac-1?v=x");
+  });
+
+  it("shows no button without a link, for a non-https link, or once the deadline passed", () => {
+    expect(approvalCardApproveUrl(pending(), now)).toBeNull();
+    expect(
+      approvalCardApproveUrl(pending({ approveUrl: "http://approve.example/a/ac-1" }), now),
+    ).toBeNull();
+    expect(approvalCardApproveUrl(pending({ approveUrl: "javascript:alert(1)" }), now)).toBeNull();
+    const ended = pending({ approveUrl: "https://approve.example/a/ac-1", expiresAt: at(10) });
+    expect(approvalCardApproveUrl(ended, now)).toBeNull();
+    expect(approvalCardApproveUrl({ ...ended, expiresAt: "not a date" }, now)).toBeNull();
   });
 });

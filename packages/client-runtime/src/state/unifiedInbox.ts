@@ -219,6 +219,18 @@ export function supportsUnifiedInbox(
   );
 }
 
+/**
+ * The center's approval page for a card, or null for no button: no link, not https (the server
+ * checked the host), or past the deadline. Only pending cards are listed. Open it in the system
+ * browser only: the page needs the platform passkey, and the answer goes to the center.
+ */
+export function approvalCardApproveUrl(card: CenterApprovalCard, nowMs: number): string | null {
+  const url = card.approveUrl;
+  if (url === undefined || !url.startsWith("https://")) return null;
+  if (!(Date.parse(card.expiresAt) > nowMs)) return null;
+  return url;
+}
+
 /** Missing configuration is normal. A failed first fetch must not look like an empty inbox. */
 export function centerSyncStatus(syncs: readonly CenterApprovalSync[]) {
   let centerSyncedAt: string | null = null;

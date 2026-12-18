@@ -274,6 +274,28 @@ function DingTalkButton({ inboxId }: { readonly inboxId: number }) {
   );
 }
 
+/**
+ * Opens the center's approval page in the system browser, where the platform passkey works.
+ * Nothing comes back to the app: the card leaves the list once the center no longer has it
+ * pending.
+ */
+function ApprovePageButton({ url }: { readonly url: string }) {
+  const gt = useGT();
+  const openApprovalPage = async () => {
+    if (!(await tryOpenExternalUrl(url))) Dialog.alert(gt`Could not open the approval page`);
+  };
+  return (
+    <CardButton
+      tone="primary"
+      label={gt({
+        context:
+          "button on an approval card, opens the duty center's approval page in the system browser",
+      })`Open approval page`}
+      onPress={() => void openApprovalPage()}
+    />
+  );
+}
+
 function ApprovalCard(props: {
   readonly item: ThreadListV2ApprovalCardListItem;
   readonly pane: Pane;
@@ -296,7 +318,7 @@ function ApprovalCard(props: {
           {gt`Recommendation: ${{ text: item.recommendation }}`}
         </Text>
       )}
-      {/* Plain lines: a card is decided in DingTalk, so its options are not buttons here. */}
+      {/* Plain lines: a card is decided elsewhere, so its options are not buttons here. */}
       {card.options.map((option) => (
         <Text key={option.key} className="text-base text-foreground/85">
           {`· ${option.label}`}
@@ -315,6 +337,7 @@ function ApprovalCard(props: {
         ))}
       </View>
       <View className="mt-0.5 flex-row flex-wrap gap-2">
+        {item.approveUrl === null ? null : <ApprovePageButton url={item.approveUrl} />}
         <DingTalkButton inboxId={card.inboxId} />
         {threadId === null ? null : (
           <CardButton

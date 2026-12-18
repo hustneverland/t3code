@@ -159,6 +159,108 @@ describe("CenterApprovalCards", () => {
     ),
   );
 
+  it.effect(
+    "passes on only an https approval link on an allowed host, and none for ended cards",
+    () =>
+      withService(
+        cards([
+          card({ card_id: "ok", approve_url: "https://approve.shiyanjia.com/a/ok?v=abc" }),
+          card({ card_id: "upper", approve_url: "https://APPROVE.shiyanjia.com/a/upper?v=1" }),
+          card({ card_id: "none" }),
+          card({ card_id: "null", approve_url: null }),
+          card({ card_id: "number", approve_url: 42 }),
+          card({ card_id: "http", approve_url: "http://approve.shiyanjia.com/a/http?v=1" }),
+          card({ card_id: "phish", approve_url: "https://approve.shiyanjia.com.evil.test/a/x" }),
+          card({ card_id: "other", approve_url: "https://evil.test/a/other?v=1" }),
+          card({ card_id: "creds", approve_url: "https://user:pw@approve.shiyanjia.com/a/c" }),
+          card({ card_id: "port", approve_url: "https://approve.shiyanjia.com:8443/a/port" }),
+          card({ card_id: "script", approve_url: "javascript:alert(1)" }),
+          card({ card_id: "garbage", approve_url: "not a url" }),
+          card({
+            card_id: "decided",
+            status: "decided",
+            approve_url: "https://approve.shiyanjia.com/a/decided?v=1",
+          }),
+          card({
+            card_id: "cancelled",
+            status: "cancelled",
+            approve_url: "https://approve.shiyanjia.com/a/cancelled?v=1",
+          }),
+        ]),
+        (service) =>
+          Effect.gen(function* () {
+            yield* service.refresh;
+            const links = Object.fromEntries(
+              (yield* service.current).cards.map((shown) => [shown.cardId, shown.approveUrl]),
+            );
+            // A bad link drops only itself; the card still shows. Ended cards are not listed.
+            assert.deepStrictEqual(links, {
+              ok: "https://approve.shiyanjia.com/a/ok?v=abc",
+              upper: "https://approve.shiyanjia.com/a/upper?v=1",
+              none: undefined,
+              null: undefined,
+              number: undefined,
+              http: undefined,
+              phish: undefined,
+              other: undefined,
+              creds: undefined,
+              port: undefined,
+              script: undefined,
+              garbage: undefined,
+            });
+            const withoutLink = (yield* service.current).cards.find(
+              (shown) => shown.cardId === "none",
+            );
+            assert.isFalse(withoutLink !== undefined && "approveUrl" in withoutLink);
+          }),
+      ),
+  );
+
+  it.effect("takes the approval page hosts from DUTY_CENTER_APPROVE_HOSTS", () =>
+    withService(
+      cards([
+        card({ card_id: "default", approve_url: "https://approve.shiyanjia.com/a/default" }),
+        card({ card_id: "staging", approve_url: "https://approve.staging.test:8443/a/staging" }),
+      ]),
+      (service) =>
+        Effect.gen(function* () {
+          yield* service.refresh;
+          assert.deepStrictEqual(
+            (yield* service.current).cards.map((shown) => [shown.cardId, shown.approveUrl]),
+            [
+              ["default", undefined],
+              ["staging", "https://approve.staging.test:8443/a/staging"],
+            ],
+          );
+        }),
+      {
+        env: {
+          DUTY_CENTER_URL: "https://center.example.test:8443",
+          DUTY_CENTER_TOKEN: TOKEN,
+          DUTY_CENTER_APPROVE_HOSTS: " Approve.Staging.test:8443 , ",
+        },
+      },
+    ),
+  );
+
+  it("reads the approval host list: default when unset, none when empty", () => {
+    assert.deepStrictEqual(
+      [...CenterApprovalCards.approveHostsFrom(undefined)],
+      ["approve.shiyanjia.com"],
+    );
+    assert.deepStrictEqual([...CenterApprovalCards.approveHostsFrom("")], []);
+    assert.deepStrictEqual(
+      [...CenterApprovalCards.approveHostsFrom("a.test, B.test")],
+      ["a.test", "b.test"],
+    );
+    assert.isNull(
+      CenterApprovalCards.allowedApproveUrl(
+        "https://approve.shiyanjia.com/a/x",
+        CenterApprovalCards.approveHostsFrom(""),
+      ),
+    );
+  });
+
   it.effect("keeps the last cards and their read time when the center stops answering", () =>
     withService(cards([card()]), (service, harness) =>
       Effect.gen(function* () {

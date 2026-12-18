@@ -110,6 +110,12 @@ export const CenterApprovalCard = Schema.Struct({
   options: Schema.Array(Schema.Struct({ key: Schema.String, label: Schema.String })),
   expiresAt: IsoDateTime,
   createdAt: IsoDateTime,
+  /**
+   * The center's own approval page for this card, opened in the system browser. Present only
+   * when the center offers one and its address passed the server's https host allowlist. It
+   * only leads there: the card is still decided, and its result still read, at the center.
+   */
+  approveUrl: Schema.optional(Schema.String),
 });
 export type CenterApprovalCard = typeof CenterApprovalCard.Type;
 

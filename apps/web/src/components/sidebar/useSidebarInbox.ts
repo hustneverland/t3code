@@ -23,7 +23,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { m } from "../../i18n/messages";
 import { randomUUID } from "../../lib/utils";
-import { readLocalApi } from "../../localApi";
+import { ensureLocalApi, readLocalApi } from "../../localApi";
 import { readThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { readUnifiedInboxSnapshot, useUnifiedInboxSnapshots } from "../../state/unifiedInbox";
@@ -188,6 +188,24 @@ export function useSidebarInbox(input: {
     // Today's opener takes web links only, so this is a no-op until it allows the scheme.
     void settlePromise(async () => readLocalApi()?.shell.openExternal(DINGTALK_APP_URL));
   });
+  // The center's approval page needs the platform passkey, so it opens in the system browser
+  // (desktop) or a new tab (web), never inside this app. Nothing comes back here: the card
+  // leaves the list when the center's next read no longer has it pending.
+  const openApprovalPage = useStableCallback((url: string) => {
+    void (async () => {
+      try {
+        await ensureLocalApi().shell.openExternal(url);
+      } catch (error) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not open the approval page`,
+            description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+          }),
+        );
+      }
+    })();
+  });
   const toggleAnswered = useStableCallback(() => setAnsweredExpanded((value) => !value));
   const toggleProblems = useStableCallback(() => setProblemsExpanded((value) => !value));
 
@@ -245,6 +263,7 @@ export function useSidebarInbox(input: {
     acceptRecommendation,
     sendReply,
     decideInDingTalk,
+    openApprovalPage,
     /** Changes whenever an inbox line opens or closes, so list motion can skip that frame. */
     layoutKey: [answeredExpanded, problemsExpanded, detailsCard, replyCard].join(":"),
   };

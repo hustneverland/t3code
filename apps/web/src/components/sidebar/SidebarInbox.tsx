@@ -1,4 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { approvalCardApproveUrl } from "@t3tools/client-runtime/state/unified-inbox";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { centerInboxId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
@@ -255,7 +256,10 @@ function DecisionRequestCard(props: {
   );
 }
 
-/** A center approval card. It is decided in DingTalk, so nothing here answers it. */
+/**
+ * A center approval card. It is decided in DingTalk or on the center's own approval page, so
+ * nothing here answers it: the approval page button only opens that page in the system browser.
+ */
 function ApprovalCard(props: {
   marker: SidebarListMarker;
   entry: EntryOf<"approval-card">;
@@ -268,6 +272,7 @@ function ApprovalCard(props: {
   const { item } = props.entry;
   const { card } = item;
   const [request] = item.requests;
+  const approveUrl = approvalCardApproveUrl(card, nowMs);
   return (
     <SortableSidebarMarker
       marker={props.marker}
@@ -323,6 +328,19 @@ function ApprovalCard(props: {
           )}
         </div>
         <div className="mt-0.5 flex flex-wrap gap-1.5">
+          {approveUrl === null ? null : (
+            <Button
+              size="sm-multiline"
+              variant="default"
+              data-testid="sidebar-inbox-approval-open-page"
+              onClick={() => props.inbox.openApprovalPage(approveUrl)}
+            >
+              {gt({
+                context:
+                  "button on an approval card, opens the duty center's approval page in the system browser",
+              })`Open approval page`}
+            </Button>
+          )}
           <Button
             size="sm-multiline"
             variant="warning-outline"
