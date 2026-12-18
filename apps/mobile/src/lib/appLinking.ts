@@ -1,4 +1,5 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
+import { PERSONAL_NOTIFICATION_CENTER_THREAD } from "@t3tools/contracts";
 
 /**
  * The Expo dev client launches the app via
@@ -57,6 +58,16 @@ export function restoreDraftLinkState(
 
 type LinkState = PartialState<NavigationState>;
 type LinkRoute = LinkState["routes"][number];
+
+/**
+ * A center approval card's phone alert links to a thread the card does not have. Its card is
+ * listed in the inbox on Home, so the link opens Home instead of "Thread not found".
+ */
+export function centerApprovalLinkState(state: LinkState | undefined): LinkState | undefined {
+  const thread = findLinkedRoute(state, ["Thread"]);
+  const threadId = (thread?.params as { readonly threadId?: unknown } | undefined)?.threadId;
+  return threadId === PERSONAL_NOTIFICATION_CENTER_THREAD ? { routes: [{ name: "Home" }] } : state;
+}
 
 function isLinkState(value: unknown): value is LinkState {
   return typeof value === "object" && value !== null && Array.isArray((value as LinkState).routes);

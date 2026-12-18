@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { NavigationState } from "@react-navigation/native";
 import {
+  centerApprovalLinkState,
   FILE_PATH_LINK_PARAM,
   findLinkedRoute,
   findStackRoute,
@@ -140,6 +141,32 @@ describe("draft deep links", () => {
     expect(restoreDraftLinkState(state, "/threads/env-1/thread-1")).toBe(state);
     expect(restoreDraftLinkState(state, "/new")).toBe(state);
     expect(restoreDraftLinkState(undefined, "/new/draft")).toBeUndefined();
+  });
+});
+
+describe("center approval alert links", () => {
+  const { getStateFromPath } = NodeModule.createRequire(
+    NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
+  )("@react-navigation/core") as {
+    readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+  };
+  const screens = {
+    Home: "",
+    Thread: "threads/:environmentId?/:threadId?",
+    NotFound: "*",
+  };
+
+  it("opens the inbox on Home for the path the phone builds for a center card", () => {
+    const state = getStateFromPath("/threads/env-1/center-approvals", { screens });
+    expect(centerApprovalLinkState(state)).toEqual({ routes: [{ name: "Home" }] });
+  });
+
+  it("leaves real thread links and other states unchanged", () => {
+    const thread = getStateFromPath("/threads/env-1/thread-1", { screens });
+    expect(centerApprovalLinkState(thread)).toBe(thread);
+    const home = getStateFromPath("/", { screens });
+    expect(centerApprovalLinkState(home)).toBe(home);
+    expect(centerApprovalLinkState(undefined)).toBeUndefined();
   });
 });
 
