@@ -101,7 +101,10 @@ export function centerInboxId(externalRef: string | null): number | null {
   return Number.isSafeInteger(id) ? id : null;
 }
 
-/** A pending approval card the duty center holds. Read-only here: it is decided in DingTalk. */
+/**
+ * A pending approval card the duty center holds. It is decided in DingTalk, or here when the
+ * server holds the owner's approval token (`CenterApprovalSync.canDecide`).
+ */
 export const CenterApprovalCard = Schema.Struct({
   cardId: Schema.String,
   inboxId: Schema.Int,
@@ -120,8 +123,39 @@ export const CenterApprovalSync = Schema.Struct({
   syncedAt: Schema.NullOr(IsoDateTime),
   /** The latest read failed, so the cards are the ones from `syncedAt`. */
   failing: Schema.Boolean,
+  /** This server holds the owner's approval token, so a card's options can be picked here. */
+  canDecide: Schema.optionalKey(Schema.Boolean),
 });
 export type CenterApprovalSync = typeof CenterApprovalSync.Type;
+
+/** The user picks one option of a pending card; `cardId` names the exact version they saw. */
+export const CenterApprovalDecideInput = Schema.Struct({
+  cardId: TrimmedNonEmptyString,
+  inboxId: Schema.Int,
+  decisionKey: TrimmedNonEmptyString,
+});
+export type CenterApprovalDecideInput = typeof CenterApprovalDecideInput.Type;
+
+/**
+ * - `decided`: this pick was recorded.
+ * - `already_handled`: the card was decided, expired or replaced first (in DingTalk, say).
+ * - `unavailable`: no center or approval token is configured here.
+ * - `failed`: the center could not be reached or refused; nothing was recorded.
+ */
+export const CenterApprovalDecideOutcome = Schema.Literals([
+  "decided",
+  "already_handled",
+  "unavailable",
+  "failed",
+]);
+export type CenterApprovalDecideOutcome = typeof CenterApprovalDecideOutcome.Type;
+
+export const CenterApprovalDecideResult = Schema.Struct({
+  outcome: CenterApprovalDecideOutcome,
+  /** The option recorded, when `decided`. */
+  decisionLabel: Schema.optionalKey(Schema.String),
+});
+export type CenterApprovalDecideResult = typeof CenterApprovalDecideResult.Type;
 
 export const UnifiedInboxSnapshot = Schema.Struct({
   decisionRequests: Schema.Array(DecisionRequest),

@@ -200,6 +200,33 @@ describe("buildSidebarInbox", () => {
     expect(inbox.centerSyncedAt).toBeNull();
   });
 
+  it("lets a card be decided here only where the center sync says the host can", () => {
+    const deciders = (canDecide: boolean | undefined) =>
+      buildSidebarInbox({
+        threads: NO_THREADS,
+        snapshots: [
+          {
+            environmentId,
+            snapshot: snapshot({
+              approvalCards: [card(7, at(50))],
+              approvalSync: {
+                configured: true,
+                syncedAt: at(39),
+                failing: false,
+                ...(canDecide === undefined ? {} : { canDecide }),
+              },
+            }),
+          },
+        ],
+        sentRequests: new Map(),
+        isRequestListed: () => true,
+      }).waiting.map((item) => (item.kind === "approval-card" ? item.deciderEnvironmentId : null));
+    expect(deciders(true)).toEqual([environmentId]);
+    expect(deciders(false)).toEqual([undefined]);
+    // An older server does not send the field at all.
+    expect(deciders(undefined)).toEqual([undefined]);
+  });
+
   it("suppresses answers only in the environment of the open decision, even when merged", () => {
     const local = thread("owner");
     const remote = thread("owner", { environmentId: EnvironmentId.make("remote") });

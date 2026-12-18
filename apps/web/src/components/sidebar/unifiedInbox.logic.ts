@@ -171,6 +171,7 @@ export function buildSidebarInbox<T extends SidebarInboxThread>(input: {
     environmentId,
     decisionRequests: snapshot.decisionRequests,
     approvalCards: snapshot.approvalCards,
+    canDecide: snapshot.approvalSync.canDecide === true,
   }));
   const waiting = buildWaitingItems({
     threads: input.threads.awaiting,

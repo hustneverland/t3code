@@ -474,6 +474,8 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
+  CenterApprovalDecideInput,
+  CenterApprovalDecideResult,
   UnifiedInboxError,
   UnifiedInboxSnapshot,
   UnifiedInboxSubscribeInput,
@@ -680,6 +682,7 @@ export const WS_METHODS = {
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   unifiedInboxSubscribe: "unifiedInbox.subscribe",
+  unifiedInboxDecideCenterCard: "unifiedInbox.decideCenterCard",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2531,6 +2534,12 @@ const WsUnifiedInboxSubscribeRpc = Rpc.make(WS_METHODS.unifiedInboxSubscribe, {
   stream: true,
 });
 
+const WsUnifiedInboxDecideCenterCardRpc = Rpc.make(WS_METHODS.unifiedInboxDecideCenterCard, {
+  payload: CenterApprovalDecideInput,
+  success: CenterApprovalDecideResult,
+  error: Schema.Union([UnifiedInboxError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
   payload: ScheduledTaskUpsertInput,
   success: ScheduledTaskMutationResult,
@@ -2717,6 +2726,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsDeleteDefinitionRpc,
   WsScheduledTasksSubscribeRpc,
   WsUnifiedInboxSubscribeRpc,
+  WsUnifiedInboxDecideCenterCardRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

@@ -14,6 +14,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { isOwnerThread } from "./ownerThreads.ts";
 import {
   buildWaitingItems,
+  centerDecideOutcomeNotice,
   hasUnseenAnswer,
   hasUnseenUserRunFailure,
   isThreadAwaitingUser,
@@ -483,5 +484,47 @@ describe("buildWaitingItems", () => {
 
   it("is empty when nothing waits", () => {
     expect(buildWaitingItems({ threads: [], inboxes: [] })).toEqual([]);
+  });
+
+  it("decides a card through a host that holds the token and lists the same version", () => {
+    const other = EnvironmentId.make("other");
+    const decider = (inboxes: Parameters<typeof buildWaitingItems>[0]["inboxes"]) => {
+      const [item] = buildWaitingItems({ threads: [], inboxes });
+      return item?.kind === "approval-card" ? item.deciderEnvironmentId : "not a card";
+    };
+    const current = { ...card("new", 1, at(40)), createdAt: at(20) };
+    const stale = { ...card("old", 1, at(40)), createdAt: at(10) };
+    // No host holds the token: the card stays DingTalk-only, and the field is absent.
+    expect(
+      decider([{ environmentId, approvalCards: [current], decisionRequests: [] }]),
+    ).toBeUndefined();
+    expect(
+      decider([
+        { environmentId, approvalCards: [current], decisionRequests: [] },
+        { environmentId: other, approvalCards: [current], decisionRequests: [], canDecide: true },
+      ]),
+    ).toBe(other);
+    // A host with the token that only lists an older version cannot decide the current one.
+    expect(
+      decider([
+        { environmentId, approvalCards: [current], decisionRequests: [] },
+        { environmentId: other, approvalCards: [stale], decisionRequests: [], canDecide: true },
+      ]),
+    ).toBeUndefined();
+  });
+});
+
+describe("centerDecideOutcomeNotice", () => {
+  it("says what happened, and whether anything was recorded", () => {
+    expect(
+      centerDecideOutcomeNotice({ outcome: "decided", decisionLabel: "Approve" }, "A"),
+    ).toEqual({ success: true, message: 'Recorded "Approve".' });
+    expect(centerDecideOutcomeNotice({ outcome: "decided" }, "Reject")).toEqual({
+      success: true,
+      message: 'Recorded "Reject".',
+    });
+    for (const outcome of ["already_handled", "unavailable", "failed"] as const) {
+      expect(centerDecideOutcomeNotice({ outcome }, "Approve").success).toBe(false);
+    }
   });
 });

@@ -1,4 +1,9 @@
-import type { CenterApprovalCard, CenterApprovalSync } from "@t3tools/contracts";
+import type {
+  CenterApprovalCard,
+  CenterApprovalDecideInput,
+  CenterApprovalDecideResult,
+  CenterApprovalSync,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -18,6 +23,9 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 /** How often the center is asked, and how long one answer may take before it counts as failed. */
 const POLL_INTERVAL = "15 seconds";
 const READ_TIMEOUT = "3 seconds";
+const DECIDE_TIMEOUT = "10 seconds";
+/** The owner's approval token for the center's decide endpoint. Only `decide` sends it. */
+const APPROVAL_TOKEN_FILE = "xingye-approval-token.txt";
 // One response holds every pending card; the center caps a page at 100.
 const PAGE_LIMIT = 100;
 
@@ -61,6 +69,23 @@ const CenterVersionsResponse = Schema.Struct({
   items: Schema.Array(CenterVersionRow),
 });
 const decodeVersionsResponse = HttpClientResponse.schemaBodyJson(CenterVersionsResponse);
+
+// What `decide` needs of one pending version: the hash its decision is bound to.
+const CenterDecideLookupResponse = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({ card_id: Schema.String, status: Schema.String, spec_hash: Schema.String }),
+  ),
+});
+const decodeDecideLookup = HttpClientResponse.schemaBodyJson(CenterDecideLookupResponse);
+// The center answers a lost race with `ok: false` and the card's state, never with an error.
+const CenterDecideResponse = Schema.Struct({
+  ok: Schema.Boolean,
+  error: Schema.optional(Schema.NullOr(Schema.String)),
+  card: Schema.optional(
+    Schema.NullOr(Schema.Struct({ decision_label: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
+});
+const decodeDecideResponse = HttpClientResponse.schemaBodyJson(CenterDecideResponse);
 
 /** One approval version as the center recorded it. Times are UTC ISO, or null if unreadable. */
 export interface CenterApprovalVersion {
@@ -132,6 +157,14 @@ export class CenterApprovalCards extends Context.Service<
      * limits as the pending list. Never fails: an error comes back as `Failed`.
      */
     readonly readHistory: (inboxId: number) => Effect.Effect<CenterApprovalHistory>;
+    /**
+     * Picks one option of a pending card with the owner's approval token, then reads the cards
+     * again. Never fails. Whoever picks first, here or in DingTalk, wins; a later pick comes back
+     * as `already_handled` and the center records only the first.
+     */
+    readonly decide: (
+      input: CenterApprovalDecideInput,
+    ) => Effect.Effect<CenterApprovalDecideResult>;
   }
 >()("t3/unifiedInbox/CenterApprovalCards") {}
 
@@ -169,6 +202,12 @@ const make = Effect.gen(function* () {
     return { url: new URL("/v1/approval-cards", url), token };
   });
 
+  // Read on every poll too, so adding or removing the file shows or hides the buttons.
+  const readApprovalToken = Effect.gen(function* () {
+    const fromEnv = env.DUTY_XINGYE_APPROVAL_TOKEN?.trim() ?? "";
+    return fromEnv !== "" ? fromEnv : (yield* readSecretFile(APPROVAL_TOKEN_FILE)).trim();
+  });
+
   const publish = Effect.fnUntraced(function* (next: CenterApprovalCardsState) {
     const changed = yield* Ref.modify(stateRef, (previous) =>
       Equal.equals(previous, next) ? [false, previous] : [true, next],
@@ -176,7 +215,7 @@ const make = Effect.gen(function* () {
     if (changed) yield* PubSub.publish(changes, next);
   });
 
-  // GET only. Deciding a card is DingTalk's job; this server holds no credential that may.
+  // Reads use the center token. Only `decide` sends the separate approval token.
   const getCards = <A, E>(
     center: { readonly url: URL; readonly token: string },
     params: Record<string, string>,
@@ -203,6 +242,7 @@ const make = Effect.gen(function* () {
   const refresh = Effect.gen(function* () {
     const center = yield* readCenter;
     if (center === null) return yield* publish(UNCONFIGURED);
+    const decidable = (yield* readApprovalToken) !== "" ? { canDecide: true as const } : {};
     const now = DateTime.formatIso(yield* DateTime.now);
     const result = yield* getCards(
       center,
@@ -218,12 +258,12 @@ const make = Effect.gen(function* () {
       // The cards last read stay, marked with when they were read.
       return yield* publish({
         cards: previous.cards,
-        sync: { configured: true, syncedAt: previous.sync.syncedAt, failing: true },
+        sync: { configured: true, syncedAt: previous.sync.syncedAt, failing: true, ...decidable },
       });
     }
     yield* publish({
       cards: presentCenterCards(result.success.items, now),
-      sync: { configured: true, syncedAt: now, failing: false },
+      sync: { configured: true, syncedAt: now, failing: false, ...decidable },
     });
   }).pipe(refreshLock.withPermits(1), Effect.withSpan("CenterApprovalCards.refresh"));
 
@@ -265,6 +305,81 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const decide = Effect.fn("CenterApprovalCards.decide")(
+    function* (input: CenterApprovalDecideInput) {
+      const center = yield* readCenter;
+      const approvalToken = yield* readApprovalToken;
+      if (center === null || approvalToken === "") return { outcome: "unavailable" } as const;
+      // The decision binds to the version the user saw: its card id, and the hash the center
+      // holds for it. A version that is no longer pending was decided or replaced first.
+      const lookup = yield* getCards(
+        center,
+        { status: "pending", inbox_id: String(input.inboxId), limit: String(PAGE_LIMIT) },
+        decodeDecideLookup,
+      );
+      if (lookup._tag === "Failure") {
+        yield* Effect.logDebug("center approval decide lookup failed", {
+          reason: lookup.failure._tag,
+        });
+        return { outcome: "failed" } as const;
+      }
+      const pending = lookup.success.items.find(
+        (row) => row.card_id === input.cardId && row.status === "pending",
+      );
+      if (pending === undefined) {
+        yield* refresh;
+        return { outcome: "already_handled" } as const;
+      }
+      const url = new URL(
+        `/v1/approval-cards/${encodeURIComponent(input.cardId)}/decide`,
+        center.url,
+      );
+      const posted = yield* http
+        .execute(
+          HttpClientRequest.post(url).pipe(
+            HttpClientRequest.setHeader("Accept", "application/json"),
+            HttpClientRequest.setHeader("Authorization", `Bearer ${approvalToken}`),
+            HttpClientRequest.bodyJsonUnsafe({
+              decision_key: input.decisionKey,
+              spec_hash: pending.spec_hash,
+            }),
+          ),
+        )
+        .pipe(
+          Effect.flatMap(HttpClientResponse.filterStatusOk),
+          Effect.flatMap(decodeDecideResponse),
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+          Effect.timeout(DECIDE_TIMEOUT),
+          Effect.result,
+        );
+      // Whatever happened, show the center's state now rather than at the next poll.
+      yield* refresh;
+      if (posted._tag === "Failure") {
+        // As for reads: the cause can hold the request, and with it the token.
+        yield* Effect.logDebug("center approval decide failed", { reason: posted.failure._tag });
+        return { outcome: "failed" } as const;
+      }
+      const reply = posted.success;
+      if (reply.ok) {
+        const label = reply.card?.decision_label ?? "";
+        return label === ""
+          ? ({ outcome: "decided" } as const)
+          : ({ outcome: "decided", decisionLabel: label } as const);
+      }
+      const error = reply.error ?? "";
+      if (error === "expired" || error.startsWith("already_")) {
+        return { outcome: "already_handled" } as const;
+      }
+      yield* Effect.logDebug("center approval decide refused", { reason: error });
+      return { outcome: "failed" } as const;
+    },
+    Effect.catchCause(() =>
+      Effect.logDebug("center approval decide failed", { reason: "defect" }).pipe(
+        Effect.as({ outcome: "failed" } as const),
+      ),
+    ),
+  );
+
   yield* Effect.forever(
     refresh.pipe(Effect.ignoreCause({ log: true }), Effect.andThen(Effect.sleep(POLL_INTERVAL))),
   ).pipe(Effect.forkScoped);
@@ -273,6 +388,7 @@ const make = Effect.gen(function* () {
     current: Ref.get(stateRef),
     refresh,
     readHistory,
+    decide,
     streamChanges: Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(changes);

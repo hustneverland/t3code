@@ -4417,6 +4417,16 @@
   "45fefda8ed839d5d": "Nie udało się zsynchronizować wątku.",
   "da591440b6b0d949": "Nie udało się wczytać wcześniejszej aktywności.",
   "716d2957c562c136": "Historia pracy się zmieniła. Spróbuj ją wczytać ponownie.",
+  "50e9b3d72842099a": ["Pick \"", ["label"], "\"?"],
+  "1930431c328f12e3": [
+    "\"",
+    ["title"],
+    "\" is decided at once, as if picked in DingTalk. If DingTalk was first, nothing changes."
+  ],
+  "291a646e3eed4401": ["Recorded \"", ["label"], "\"."],
+  "2945c08c5366a932": "This card was already decided, expired or replaced.",
+  "4868fbb489110a4e": "Deciding here is not set up on this host. Use DingTalk.",
+  "d23594b4332f105b": "Could not reach the duty center. Nothing was recorded.",
   "97041f24cb34b781": "Nie udało się wykorzystać kredytu resetu.",
   "581c0a331106a4b4": "Nie udało się sprawdzić dostępu tego połączenia do diagnostyki i statystyk użycia.",
   "89e943b7b71b1bef": "To połączenie nie ma dostępu do diagnostyki i statystyk użycia.",

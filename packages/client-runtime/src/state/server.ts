@@ -2118,6 +2118,15 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    // One pick per card at a time; the center keeps only the first pick anyway.
+    decideCenterApprovalCard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:unified-inbox:decide-center-card",
+      tag: WS_METHODS.unifiedInboxDecideCenterCard,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.cardId]),
+      },
+    }),
     answerWorkflowQuestion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:answer",
       tag: WS_METHODS.workflowsAnswer,

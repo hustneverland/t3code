@@ -3430,6 +3430,26 @@ describe("Unified inbox", () => {
     expect(items[0]?.type).toBe("v2-center-sync");
   });
 
+  it("offers picking an option only through a host whose center sync says it can decide", () => {
+    const deciders = (inboxes: ReadonlyArray<ThreadListV2InboxSource>) =>
+      list(build({ inboxes }))
+        .filter((item) => item.type === "v2-approval-card")
+        .map((item) => item.deciderEnvironmentId);
+    expect(deciders([inbox()])).toEqual([null, null]);
+    expect(
+      deciders([
+        inbox({
+          approvalSync: {
+            configured: true,
+            syncedAt: june1("23:59"),
+            failing: false,
+            canDecide: true,
+          },
+        }),
+      ]),
+    ).toEqual([environmentId, environmentId]);
+  });
+
   it("resolves card text on the list's clock and reports a center that stopped answering", () => {
     const layout = build({
       inboxes: [

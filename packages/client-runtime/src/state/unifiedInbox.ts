@@ -3,10 +3,13 @@ import {
   centerInboxRef,
   isRedLineDecisionCategory,
   type CenterApprovalCard,
+  type CenterApprovalDecideResult,
   type CenterApprovalSync,
   type DecisionRequest,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -189,6 +192,8 @@ export type WaitingItem<T> =
       /** Decision requests that carry this card's center id; they show as part of the card. */
       readonly requests: ReadonlyArray<DecisionRequest>;
       readonly sources: ReadonlyArray<WaitingItemSource>;
+      /** A host that lists this exact version and can pick its options; absent when none can. */
+      readonly deciderEnvironmentId?: EnvironmentId;
     }
   | {
       readonly kind: "decision-request";
@@ -236,6 +241,8 @@ export interface WaitingInboxSource {
   readonly environmentId: EnvironmentId;
   readonly decisionRequests: ReadonlyArray<DecisionRequest>;
   readonly approvalCards: ReadonlyArray<CenterApprovalCard>;
+  /** This host holds the owner's approval token (`CenterApprovalSync.canDecide`). */
+  readonly canDecide?: boolean;
 }
 
 /**
@@ -328,6 +335,11 @@ export function buildWaitingItems<T extends WaitingThreadInput>(input: {
   for (const { environmentId, request } of unpaired.values()) addRequest(environmentId, request);
   for (const { card, environmentId, requests, threads } of byRef.values()) {
     const sources = [...threads.values()];
+    const decider = input.inboxes.find(
+      (inbox) =>
+        inbox.canDecide === true &&
+        inbox.approvalCards.some((listed) => listed.cardId === card.cardId),
+    )?.environmentId;
     cards.push({
       kind: "approval-card",
       key: `approval-card:${environmentId}:${card.cardId}`,
@@ -336,6 +348,7 @@ export function buildWaitingItems<T extends WaitingThreadInput>(input: {
       card,
       requests,
       sources: [{ kind: "dingtalk" }, { kind: "center", inboxId: card.inboxId }, ...sources],
+      ...(decider === undefined ? {} : { deciderEnvironmentId: decider }),
     });
   }
   for (const thread of input.threads) {
@@ -364,4 +377,46 @@ export function buildWaitingItems<T extends WaitingThreadInput>(input: {
     ...[...redRequests].sort(longestWaitFirst).map(({ item }) => item),
     ...[...blue].sort(longestWaitFirst).map(({ item }) => item),
   ];
+}
+
+/** The question asked before an option of a center approval card is picked. */
+export function centerDecideConfirmTitle(label: string, resolve: M = mFallback): string {
+  return resolve(msg`Pick "${{ label }}"?`);
+}
+
+/** Said under that question: the pick goes to the duty center at once, and the first pick wins. */
+export function centerDecideConfirmMessage(title: string, resolve: M = mFallback): string {
+  return resolve(
+    msg`"${{ title }}" is decided at once, as if picked in DingTalk. If DingTalk was first, nothing changes.`,
+  );
+}
+
+/** What the user is told after a pick; `success` is false when nothing was recorded. */
+export function centerDecideOutcomeNotice(
+  result: CenterApprovalDecideResult,
+  pickedLabel: string,
+  resolve: M = mFallback,
+): { readonly success: boolean; readonly message: string } {
+  switch (result.outcome) {
+    case "decided":
+      return {
+        success: true,
+        message: resolve(msg`Recorded "${{ label: result.decisionLabel ?? pickedLabel }}".`),
+      };
+    case "already_handled":
+      return {
+        success: false,
+        message: resolve(msg`This card was already decided, expired or replaced.`),
+      };
+    case "unavailable":
+      return {
+        success: false,
+        message: resolve(msg`Deciding here is not set up on this host. Use DingTalk.`),
+      };
+    case "failed":
+      return {
+        success: false,
+        message: resolve(msg`Could not reach the duty center. Nothing was recorded.`),
+      };
+  }
 }

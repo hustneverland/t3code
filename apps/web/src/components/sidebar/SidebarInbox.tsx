@@ -1,12 +1,17 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { centerInboxId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  centerInboxId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings } from "../../hooks/useSettings";
+import { useEnvironmentScope } from "../../state/session";
 import { cn } from "../../lib/utils";
 import { formatRelativeTimeLabel, formatShortTimestamp } from "../../timestampFormat";
 import type { SidebarListMarker } from "../Sidebar.logic";
@@ -255,7 +260,10 @@ function DecisionRequestCard(props: {
   );
 }
 
-/** A center approval card. It is decided in DingTalk, so nothing here answers it. */
+/**
+ * A center approval card. It is decided in DingTalk, or here with one button per option when a
+ * host holds the owner's approval token.
+ */
 function ApprovalCard(props: {
   marker: SidebarListMarker;
   entry: EntryOf<"approval-card">;
@@ -268,6 +276,13 @@ function ApprovalCard(props: {
   const { item } = props.entry;
   const { card } = item;
   const [request] = item.requests;
+  const deciderEnvironmentId = item.deciderEnvironmentId ?? null;
+  const canOperate = useEnvironmentScope(
+    deciderEnvironmentId ?? item.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const decidesHere = deciderEnvironmentId !== null && canOperate && card.options.length > 0;
+  const deciding = props.inbox.sendingCards.has(item.key);
   return (
     <SortableSidebarMarker
       marker={props.marker}
@@ -286,7 +301,7 @@ function ApprovalCard(props: {
         {card.summary.length > 0 ? (
           <p className={cn(CARD_BODY_CLASS_NAME, "wrap-anywhere")}>{card.summary}</p>
         ) : null}
-        {card.options.length > 0 ? (
+        {card.options.length > 0 && !decidesHere ? (
           <ul className={cn(CARD_BODY_CLASS_NAME, "list-disc ps-4 wrap-anywhere")}>
             {card.options.map((option) => (
               <li key={option.key}>{option.label}</li>
@@ -322,6 +337,24 @@ function ApprovalCard(props: {
             ),
           )}
         </div>
+        {decidesHere ? (
+          <div
+            className="mt-0.5 flex flex-wrap gap-1.5"
+            data-testid="sidebar-inbox-approval-options"
+          >
+            {card.options.map((option, index) => (
+              <Button
+                key={option.key}
+                size="sm-multiline"
+                variant={index === 0 ? "default" : "outline"}
+                disabled={deciding}
+                onClick={() => void props.inbox.decideApprovalCard(item, option)}
+              >
+                {option.label}
+              </Button>
+            ))}
+          </div>
+        ) : null}
         <div className="mt-0.5 flex flex-wrap gap-1.5">
           <Button
             size="sm-multiline"

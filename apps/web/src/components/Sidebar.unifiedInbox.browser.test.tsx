@@ -20,8 +20,12 @@ import { render } from "../../test/render";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import { readLocalApi } from "../localApi";
 import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
+import { serverEnvironment } from "../state/server";
+import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { readUnifiedInboxSnapshot, useUnifiedInboxSnapshots } from "../state/unifiedInbox";
+import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
 import type { Project } from "../types";
@@ -32,6 +36,8 @@ import { toastManager } from "./ui/toast";
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/unifiedInbox", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
+vi.mock("../state/use-atom-command", { spy: true });
+vi.mock("../state/session", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
@@ -397,6 +403,79 @@ it("leaves an approval card to DingTalk: it copies the command and offers no ans
       expect.objectContaining({
         type: "success",
         title: 'Copied "详情 3868". Send it to the approval bot in DingTalk.',
+      }),
+    ),
+  );
+});
+
+it("picks an option of an approval card here after a confirm, when the host can decide", async () => {
+  using _setup = setup({
+    snapshot: snapshot({
+      approvalSync: { configured: true, syncedAt: at(39), failing: false, canDecide: true },
+    }),
+  });
+  const actual = await vi.importActual<typeof import("../state/use-atom-command")>(
+    "../state/use-atom-command",
+  );
+  const decide = vi
+    .fn()
+    .mockResolvedValue(
+      AsyncResult.success({ outcome: "decided", decisionLabel: "Approve after lunch" }),
+    );
+  vi.mocked(useAtomCommand).mockImplementation(((command, options) =>
+    (command as unknown) === serverEnvironment.decideCenterApprovalCard
+      ? decide
+      : actual.useAtomCommand(command, options)) as typeof useAtomCommand);
+  vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  vi.mocked(readEnvironmentScope).mockReturnValue(true);
+  using _restore = {
+    [Symbol.dispose]: () => {
+      vi.mocked(useAtomCommand).mockReset();
+      vi.mocked(useEnvironmentScope).mockReset();
+      vi.mocked(readEnvironmentScope).mockReset();
+    },
+  };
+  using confirm = vi.spyOn(readLocalApi()!.dialogs, "confirm").mockResolvedValueOnce(false);
+  using toast = vi.spyOn(toastManager, "add");
+  await using screen = await render(sidebar());
+
+  const card = screen.getByTestId("sidebar-inbox-approval");
+  // One button per option, ahead of the way to DingTalk.
+  expect(
+    card
+      .getByRole("button")
+      .all()
+      .map((button) => button.element().textContent),
+  ).toEqual(["Approve after lunch", "Test server first", "Decide in DingTalk"]);
+  // Cancelling the confirm sends nothing.
+  await press(card.getByRole("button", { name: "Approve after lunch" }));
+  await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+  expect(confirm.mock.calls[0]?.[0]).toContain('Pick "Approve after lunch"?');
+  expect(decide).not.toHaveBeenCalled();
+
+  confirm.mockResolvedValueOnce(true);
+  await press(card.getByRole("button", { name: "Approve after lunch" }));
+  await vi.waitFor(() =>
+    expect(decide).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: { cardId: "card-3868", inboxId: 3868, decisionKey: "a" },
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: "success", title: 'Recorded "Approve after lunch".' }),
+    ),
+  );
+
+  // DingTalk was first: the user is told, and nothing else happens.
+  decide.mockResolvedValueOnce(AsyncResult.success({ outcome: "already_handled" }));
+  confirm.mockResolvedValueOnce(true);
+  await press(card.getByRole("button", { name: "Test server first" }));
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "error",
+        title: "This card was already decided, expired or replaced.",
       }),
     ),
   );

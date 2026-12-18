@@ -6,8 +6,14 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { WaitingItem } from "@t3tools/client-runtime/state/unified-inbox";
 import {
+  centerDecideConfirmMessage,
+  centerDecideConfirmTitle,
+  centerDecideOutcomeNotice,
+  type WaitingItem,
+} from "@t3tools/client-runtime/state/unified-inbox";
+import {
+  AuthOrchestrationOperateScope,
   centerInboxId,
   decisionCardMessageId,
   MessageId,
@@ -25,8 +31,11 @@ import { m } from "../../i18n/messages";
 import { randomUUID } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { readThreadShell } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
+import { readEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { readUnifiedInboxSnapshot, useUnifiedInboxSnapshots } from "../../state/unifiedInbox";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../../types";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -46,6 +55,7 @@ export type SidebarDecisionRequestItem = Extract<
   WaitingItem<Thread>,
   { readonly kind: "decision-request" }
 >;
+type SidebarApprovalCardItem = Extract<WaitingItem<Thread>, { readonly kind: "approval-card" }>;
 
 function threadKeyOf(thread: Pick<Thread, "environmentId" | "id">): string {
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
@@ -89,6 +99,9 @@ export function useSidebarInbox(input: {
   // State lags a second click that lands before the first one renders.
   const inFlightRef = useRef(new Set<string>());
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const decideCenterCard = useAtomCommand(serverEnvironment.decideCenterApprovalCard, {
+    reportFailure: false,
+  });
   const { copyToClipboard } = useCopyToClipboard<{ command: string }>({
     onCopy: ({ command }) => {
       toastManager.add(
@@ -188,6 +201,56 @@ export function useSidebarInbox(input: {
     // Today's opener takes web links only, so this is a no-op until it allows the scheme.
     void settlePromise(async () => readLocalApi()?.shell.openExternal(DINGTALK_APP_URL));
   });
+  // Picks one option of a center approval card here instead of in DingTalk, after a confirm.
+  const decideApprovalCard = useStableCallback(
+    async (
+      item: SidebarApprovalCardItem,
+      option: { readonly key: string; readonly label: string },
+    ) => {
+      const environmentId = item.deciderEnvironmentId;
+      if (
+        environmentId === undefined ||
+        inFlightRef.current.has(item.key) ||
+        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      )
+        return;
+      const confirmed = await settlePromise(async () =>
+        readLocalApi()?.dialogs.confirm(
+          `${centerDecideConfirmTitle(option.label, m)}\n${centerDecideConfirmMessage(item.card.title, m)}`,
+        ),
+      );
+      if (confirmed._tag === "Failure" || confirmed.value !== true) return;
+      if (inFlightRef.current.has(item.key)) return;
+      inFlightRef.current.add(item.key);
+      setSendingCards((current) => new Set(current).add(item.key));
+      const result = await decideCenterCard({
+        environmentId,
+        input: { cardId: item.card.cardId, inboxId: item.card.inboxId, decisionKey: option.key },
+      });
+      inFlightRef.current.delete(item.key);
+      setSendingCards((current) => {
+        const next = new Set(current);
+        next.delete(item.key);
+        return next;
+      });
+      if (result._tag === "Failure") {
+        if (isAtomCommandInterrupted(result)) return;
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: centerDecideOutcomeNotice({ outcome: "failed" }, option.label, m).message,
+            description:
+              thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
+          }),
+        );
+        return;
+      }
+      const notice = centerDecideOutcomeNotice(result.value, option.label, m);
+      toastManager.add(
+        stackedThreadToast({ type: notice.success ? "success" : "error", title: notice.message }),
+      );
+    },
+  );
   const toggleAnswered = useStableCallback(() => setAnsweredExpanded((value) => !value));
   const toggleProblems = useStableCallback(() => setProblemsExpanded((value) => !value));
 
@@ -245,6 +308,7 @@ export function useSidebarInbox(input: {
     acceptRecommendation,
     sendReply,
     decideInDingTalk,
+    decideApprovalCard,
     /** Changes whenever an inbox line opens or closes, so list motion can skip that frame. */
     layoutKey: [answeredExpanded, problemsExpanded, detailsCard, replyCard].join(":"),
   };

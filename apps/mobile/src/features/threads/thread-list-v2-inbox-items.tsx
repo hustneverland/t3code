@@ -1,8 +1,13 @@
 import { parseOwnerTitle } from "@t3tools/client-runtime/state/owner-threads";
+import {
+  centerDecideConfirmMessage,
+  centerDecideConfirmTitle,
+  centerDecideOutcomeNotice,
+} from "@t3tools/client-runtime/state/unified-inbox";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope, centerInboxId } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
-import type { ReactNode } from "react";
+import { useGT, useMessages } from "gt-react-native";
+import { useRef, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 
@@ -12,8 +17,10 @@ import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { sendDecisionCardMessage } from "../../state/unified-inbox";
+import { useAtomCommand } from "../../state/use-atom-command";
 import type { OpenThread } from "../home/HostPressurePill";
 import { showListNotice } from "../home/list-notice";
 import {
@@ -280,8 +287,45 @@ function ApprovalCard(props: {
   readonly onOpenThread: OpenThread;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { item } = props;
-  const { card, threadId } = item;
+  const { card, threadId, deciderEnvironmentId } = item;
+  const canOperate = useEnvironmentScope(deciderEnvironmentId, AuthOrchestrationOperateScope);
+  const decidesHere = deciderEnvironmentId !== null && canOperate && card.options.length > 0;
+  const decide = useAtomCommand(serverEnvironment.decideCenterApprovalCard, {
+    label: "decide center approval card",
+    reportFailure: false,
+  });
+  const [deciding, setDeciding] = useState(false);
+  // Two taps can land before a re-render; this guard is synchronous.
+  const inFlight = useRef(false);
+  const pick = (option: { readonly key: string; readonly label: string }) => {
+    if (deciderEnvironmentId === null || inFlight.current) return;
+    Dialog.confirm({
+      title: centerDecideConfirmTitle(option.label, m),
+      message: centerDecideConfirmMessage(card.title, m),
+      confirmText: gt({ context: "confirms picking an option of an approval card" })`Confirm`,
+      onConfirm: () => {
+        if (inFlight.current) return;
+        inFlight.current = true;
+        setDeciding(true);
+        void decide({
+          environmentId: deciderEnvironmentId,
+          input: { cardId: card.cardId, inboxId: card.inboxId, decisionKey: option.key },
+        }).then((result) => {
+          inFlight.current = false;
+          setDeciding(false);
+          const notice = centerDecideOutcomeNotice(
+            result._tag === "Success" ? result.value : { outcome: "failed" },
+            option.label,
+            m,
+          );
+          if (notice.success) showListNotice(notice.message);
+          else Dialog.alert(notice.message);
+        });
+      },
+    });
+  };
   return (
     <InboxCard pane={props.pane}>
       <View className="flex-row">
@@ -296,12 +340,26 @@ function ApprovalCard(props: {
           {gt`Recommendation: ${{ text: item.recommendation }}`}
         </Text>
       )}
-      {/* Plain lines: a card is decided in DingTalk, so its options are not buttons here. */}
-      {card.options.map((option) => (
-        <Text key={option.key} className="text-base text-foreground/85">
-          {`· ${option.label}`}
-        </Text>
-      ))}
+      {/* Plain lines unless a host holds the approval token; then each option is a button. */}
+      {decidesHere ? (
+        <View className="flex-row flex-wrap gap-2">
+          {card.options.map((option, index) => (
+            <CardButton
+              key={option.key}
+              tone={index === 0 ? "primary" : "plain"}
+              disabled={deciding}
+              label={option.label}
+              onPress={() => pick(option)}
+            />
+          ))}
+        </View>
+      ) : (
+        card.options.map((option) => (
+          <Text key={option.key} className="text-base text-foreground/85">
+            {`· ${option.label}`}
+          </Text>
+        ))
+      )}
       <View className="flex-row flex-wrap gap-1">
         {keyedLabels(item.sourceLabels).map((source) => (
           <View

@@ -320,6 +320,186 @@ describe("CenterApprovalCards", () => {
     ),
   );
 
+  describe("decide", () => {
+    const APPROVAL = "approval-token-not-a-secret";
+    const HASH = "0123456789abcdef".repeat(4);
+    const decidingHost = {
+      env: {
+        DUTY_CENTER_URL: "https://center.example.test:8443",
+        DUTY_CENTER_TOKEN: TOKEN,
+        DUTY_XINGYE_APPROVAL_TOKEN: APPROVAL,
+      },
+    };
+    const bodyOf = (request: HttpClientRequest.HttpClientRequest): unknown =>
+      request.body._tag === "Uint8Array"
+        ? JSON.parse(new TextDecoder().decode(request.body.body))
+        : null;
+    /** Answers reads with `pending` and the decide call with `reply`; records what was posted. */
+    const center =
+      (
+        pending: ReadonlyArray<unknown>,
+        reply: () => Response,
+        posted: Array<{ url: string; approvalToken: boolean; body: unknown }>,
+      ): Answer =>
+      (request) =>
+        Effect.sync(() => {
+          if (request.method !== "POST") return Response.json({ ok: true, items: pending });
+          posted.push({
+            url: request.url,
+            approvalToken: request.headers.authorization === `Bearer ${APPROVAL}`,
+            body: bodyOf(request),
+          });
+          return reply();
+        });
+    const input = { cardId: "ac-3868-aaaa", inboxId: 3868, decisionKey: "A" };
+
+    it.effect("posts the pick with the approval token, bound to the version's hash", () => {
+      const posted: Array<{ url: string; approvalToken: boolean; body: unknown }> = [];
+      return withService(
+        center(
+          [card({ spec_hash: HASH })],
+          () => Response.json({ ok: true, status: "decided", card: { decision_label: "Approve" } }),
+          posted,
+        ),
+        (service, harness) =>
+          Effect.gen(function* () {
+            yield* service.refresh;
+            assert.isTrue((yield* service.current).sync.canDecide);
+            const before = harness.requests.length;
+            assert.deepStrictEqual(yield* service.decide(input), {
+              outcome: "decided",
+              decisionLabel: "Approve",
+            });
+            assert.deepStrictEqual(posted, [
+              {
+                url: "https://center.example.test:8443/v1/approval-cards/ac-3868-aaaa/decide",
+                approvalToken: true,
+                body: { decision_key: "A", spec_hash: HASH },
+              },
+            ]);
+            // The version is looked up with the center token, and the cards are read again after.
+            assert.deepStrictEqual(
+              harness.requests.slice(before).map(({ method, url, sentTestToken }) => ({
+                method,
+                url,
+                sentTestToken,
+              })),
+              [
+                {
+                  method: "GET",
+                  url: "https://center.example.test:8443/v1/approval-cards?status=pending&inbox_id=3868&limit=100",
+                  sentTestToken: true,
+                },
+                {
+                  method: "POST",
+                  url: "https://center.example.test:8443/v1/approval-cards/ac-3868-aaaa/decide?",
+                  sentTestToken: false,
+                },
+                { method: "GET", url: PENDING_LIST, sentTestToken: true },
+              ],
+            );
+          }),
+        decidingHost,
+      );
+    });
+
+    it.effect("reports a card decided first elsewhere as already handled", () => {
+      const posted: Array<{ url: string; approvalToken: boolean; body: unknown }> = [];
+      return withService(
+        center(
+          [card({ spec_hash: HASH })],
+          () => Response.json({ ok: false, error: "already_decided", status: "decided" }),
+          posted,
+        ),
+        (service, harness) =>
+          Effect.gen(function* () {
+            // DingTalk won the race after the lookup.
+            assert.deepStrictEqual(yield* service.decide(input), { outcome: "already_handled" });
+            assert.strictEqual(posted.length, 1);
+            harness.answer = center(
+              [card({ spec_hash: HASH, status: "decided" })],
+              () => Response.json({ ok: false, error: "expired", status: "expired" }),
+              posted,
+            );
+            // The version the user saw is no longer pending: nothing is posted.
+            assert.deepStrictEqual(yield* service.decide(input), { outcome: "already_handled" });
+            assert.deepStrictEqual(
+              yield* service.decide({ ...input, cardId: "ac-3868-replaced" }),
+              { outcome: "already_handled" },
+            );
+            assert.strictEqual(posted.length, 1);
+          }),
+        decidingHost,
+      );
+    });
+
+    it.effect("fails without recording when the center refuses or does not answer", () => {
+      const posted: Array<{ url: string; approvalToken: boolean; body: unknown }> = [];
+      return withService(
+        center(
+          [card({ spec_hash: HASH })],
+          () => new Response("forbidden", { status: 403 }),
+          posted,
+        ),
+        (service, harness) =>
+          Effect.gen(function* () {
+            assert.deepStrictEqual(yield* service.decide(input), { outcome: "failed" });
+            harness.answer = center(
+              [card({ spec_hash: HASH })],
+              () => Response.json({ ok: false, error: "spec_hash_mismatch", status: "pending" }),
+              posted,
+            );
+            assert.deepStrictEqual(yield* service.decide(input), { outcome: "failed" });
+            harness.answer = () => Effect.succeed(new Response("down", { status: 502 }));
+            assert.deepStrictEqual(yield* service.decide(input), { outcome: "failed" });
+            harness.answer = () => Effect.die(new Error("transport broke"));
+            assert.deepStrictEqual(yield* service.decide(input), { outcome: "failed" });
+            assert.strictEqual(posted.length, 2);
+          }),
+        decidingHost,
+      );
+    });
+
+    it.effect("offers no picking, and posts nothing, without an approval token", () =>
+      withService(cards([card({ spec_hash: HASH })]), (service, harness) =>
+        Effect.gen(function* () {
+          yield* service.refresh;
+          assert.isUndefined((yield* service.current).sync.canDecide);
+          assert.deepStrictEqual(yield* service.decide(input), { outcome: "unavailable" });
+          assert.isFalse(harness.requests.some((request) => request.method === "POST"));
+        }),
+      ),
+    );
+
+    it.effect("reads the approval token from ~/.secrets", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fileSystem.makeTempDirectoryScoped();
+        yield* fileSystem.makeDirectory(path.join(home, ".secrets"));
+        yield* fileSystem.writeFileString(
+          path.join(home, ".secrets", "xingye-approval-token.txt"),
+          `${APPROVAL}\n`,
+        );
+        const posted: Array<{ url: string; approvalToken: boolean; body: unknown }> = [];
+        yield* withService(
+          center([card({ spec_hash: HASH })], () => Response.json({ ok: true }), posted),
+          (service) =>
+            Effect.gen(function* () {
+              yield* service.refresh;
+              assert.isTrue((yield* service.current).sync.canDecide);
+              assert.deepStrictEqual(yield* service.decide(input), { outcome: "decided" });
+              assert.isTrue(posted[0]?.approvalToken);
+            }),
+          {
+            env: { DUTY_CENTER_URL: "https://center.example.test:8443", DUTY_CENTER_TOKEN: TOKEN },
+            home,
+          },
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+  });
+
   it.effect("reads the center address and token from the files under ~/.secrets", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

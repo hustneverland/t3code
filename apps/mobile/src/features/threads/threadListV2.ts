@@ -628,6 +628,8 @@ export type ThreadListV2WaitingEntry =
       /** The first decision request an agent raised for the same center ticket. */
       readonly request: DecisionRequest | null;
       readonly sources: ReadonlyArray<ThreadListV2WaitingSource>;
+      /** The host to pick an option through; absent when no host holds the approval token. */
+      readonly deciderEnvironmentId?: EnvironmentId;
     };
 
 /** A thread listed under Answered or Problems. It also stays in its own section. */
@@ -792,7 +794,7 @@ export interface ThreadListV2DecisionRequestListItem {
   readonly waitedLabel: string;
 }
 
-/** A duty center approval card. Read-only: it is decided in DingTalk. */
+/** A duty center approval card, decided in DingTalk or, through `deciderEnvironmentId`, here. */
 export interface ThreadListV2ApprovalCardListItem {
   readonly type: "v2-approval-card";
   readonly key: string;
@@ -803,6 +805,8 @@ export interface ThreadListV2ApprovalCardListItem {
   readonly recommendation: string | null;
   /** The thread that raised the same decision, when one did. */
   readonly threadId: ThreadId | null;
+  /** The host to pick an option through, or null when none holds the approval token. */
+  readonly deciderEnvironmentId: EnvironmentId | null;
 }
 
 export interface ThreadListV2CenterSyncListItem {
@@ -950,6 +954,7 @@ export function threadListV2ListItemsAreEqual(
         previous.tagLabel === item.tagLabel &&
         previous.recommendation === item.recommendation &&
         previous.threadId === item.threadId &&
+        previous.deciderEnvironmentId === item.deciderEnvironmentId &&
         previous.card.inboxId === item.card.inboxId &&
         previous.card.title === item.card.title &&
         previous.card.summary === item.card.summary &&
@@ -1339,6 +1344,7 @@ export function buildThreadListV2ListItems(input: {
           ),
           recommendation: entry.request?.recommendation ?? null,
           threadId: entry.request?.threadId ?? null,
+          deciderEnvironmentId: entry.deciderEnvironmentId ?? null,
         });
       }
     }
@@ -1579,7 +1585,10 @@ function buildThreadListV2Inbox(input: {
   };
   const entries = buildWaitingItems({
     threads: input.awaiting,
-    inboxes: input.inboxes,
+    inboxes: input.inboxes.map((inbox) => ({
+      ...inbox,
+      canDecide: inbox.approvalSync.canDecide === true,
+    })),
     isRequestListed: (environmentId, request) =>
       input.listedThreadKeys?.has(`${environmentId}:${request.threadId}`) ?? true,
   }).flatMap((item): ReadonlyArray<ThreadListV2WaitingEntry> => {
@@ -1609,6 +1618,9 @@ function buildThreadListV2Inbox(input: {
             ? { kind: "thread", title: sourceTitle(source.environmentId, source.threadId) }
             : { kind: source.kind },
         ),
+        ...(item.deciderEnvironmentId === undefined
+          ? {}
+          : { deciderEnvironmentId: item.deciderEnvironmentId }),
       },
     ];
   });

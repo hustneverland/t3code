@@ -2516,6 +2516,10 @@ export const layerWsRpc = (
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.unifiedInboxSubscribe]: (_input) =>
           streamUnifiedInbox(decisionRequests, centerApprovalCards),
+        [WS_METHODS.unifiedInboxDecideCenterCard]: (input) =>
+          Effect.annotateCurrentSpan({ "center_approval.card_id": input.cardId }).pipe(
+            Effect.andThen(centerApprovalCards.decide(input)),
+          ),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
