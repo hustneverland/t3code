@@ -4,10 +4,12 @@ import { AsyncResult } from "effect/reactivity";
 import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 
+import { useAppActive } from "../../lib/appState";
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { extractStreamingTtsChunks, shouldAutoSpeakAssistantMessage } from "./ttsTextCleaner";
 import { DEFAULT_TTS_VOICE_ID } from "./ttsVoices";
+import { setAutoSpeakWaitKeepAwake } from "./voicePlaybackKeepAwake";
 import {
   appendStreamingSpeechChunks,
   isMessageStreamSuppressed,
@@ -36,8 +38,10 @@ interface StreamCursor {
 export function useThreadAutoSpeak(input: {
   readonly threadKey: string;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly activeThreadBusy?: boolean;
 }) {
   const isFocused = useIsFocused();
+  const isAppActive = useAppActive();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const autoPlay = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.ttsAutoPlay === true
@@ -45,6 +49,15 @@ export function useThreadAutoSpeak(input: {
   const voiceId = AsyncResult.isSuccess(preferencesResult)
     ? (preferencesResult.value.ttsVoiceId ?? DEFAULT_TTS_VOICE_ID)
     : DEFAULT_TTS_VOICE_ID;
+  const hasStreamingAssistant = input.feed.some(
+    (entry) =>
+      entry.type === "message" &&
+      entry.message.role === "assistant" &&
+      entry.message.streaming === true,
+  );
+  const canKeepAwakeForAutoSpeak = autoPlay && isFocused && isAppActive;
+  const shouldKeepAwakeWhileThinking =
+    canKeepAwakeForAutoSpeak && (input.activeThreadBusy === true || hasStreamingAssistant);
 
   const threadSessionRef = useRef<{
     threadKey: string;
@@ -59,6 +72,8 @@ export function useThreadAutoSpeak(input: {
     streamCursors: new Map(),
     userMessageCount: null,
   });
+
+  const keepAwakeThreadKeyRef = useRef(input.threadKey);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets per-thread tracking and stops any previous thread's audio on switch or unmount
   useEffect(() => {
@@ -75,15 +90,34 @@ export function useThreadAutoSpeak(input: {
     };
   }, [input.threadKey]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the screen awake while auto-speak waits for an active reply and releases immediately on thread switch, blur, background, or opt-out
+  useEffect(() => {
+    const switchedThread = keepAwakeThreadKeyRef.current !== input.threadKey;
+    keepAwakeThreadKeyRef.current = input.threadKey;
+    setAutoSpeakWaitKeepAwake(shouldKeepAwakeWhileThinking, {
+      immediateRelease: !canKeepAwakeForAutoSpeak || switchedThread,
+    });
+  }, [input.threadKey, shouldKeepAwakeWhileThinking, canKeepAwakeForAutoSpeak]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases keep-awake when leaving the thread screen
+  useEffect(() => {
+    return () => {
+      setAutoSpeakWaitKeepAwake(false, { immediateRelease: true });
+    };
+  }, []);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops playback immediately when leaving the thread screen
   useEffect(() => {
     if (!isFocused) stopSpeaking();
   }, [isFocused]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops playback when the app moves to background
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops playback and releases keep-awake immediately when the app moves to background
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
-      if (nextState !== "active") stopSpeaking();
+      if (nextState !== "active") {
+        stopSpeaking();
+        setAutoSpeakWaitKeepAwake(false, { immediateRelease: true });
+      }
     });
     return () => subscription.remove();
   }, []);

@@ -560,7 +560,11 @@ function ThreadDetailBody(
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
   const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);
-  useThreadAutoSpeak({ threadKey: selectedThreadKey, feed: props.selectedThreadFeed });
+  useThreadAutoSpeak({
+    threadKey: selectedThreadKey,
+    feed: props.selectedThreadFeed,
+    activeThreadBusy: props.activeThreadBusy,
+  });
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);

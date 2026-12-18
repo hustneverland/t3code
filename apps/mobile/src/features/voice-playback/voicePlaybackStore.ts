@@ -13,6 +13,7 @@ import {
 } from "../../lib/audioSession";
 import { prepareTextForTts } from "./ttsTextCleaner";
 import { resolveTtsVoice } from "./ttsVoices";
+import { setVoicePlaybackKeepAwake } from "./voicePlaybackKeepAwake";
 
 const VOLCENGINE_TTS_URL = "https://openspeech.bytedance.com/api/v3/tts/unidirectional";
 const API_KEY_STORAGE_KEY = "xingye.volcengine.tts.apiKey";
@@ -266,7 +267,7 @@ function releaseActiveSession() {
   }
 }
 
-export function stopSpeaking(): void {
+function stopSpeakingInternal(options: { readonly releaseKeepAwake: boolean }): void {
   if (activeStream) {
     suppressedStreamMessageIds.add(activeStream.messageId);
     const wake = activeStream.wake;
@@ -281,9 +282,16 @@ export function stopSpeaking(): void {
   activeAbortController = null;
   cleanupActivePlayer();
   releaseActiveSession();
+  if (options.releaseKeepAwake) {
+    setVoicePlaybackKeepAwake(false, { immediateRelease: true });
+  }
   if (snapshot.status !== "idle" || snapshot.messageId !== null) {
     emitSnapshot({ status: "idle", messageId: null });
   }
+}
+
+export function stopSpeaking(): void {
+  stopSpeakingInternal({ releaseKeepAwake: true });
 }
 
 async function playAudioFile(file: File, generation: number): Promise<void> {
@@ -391,6 +399,7 @@ async function runStreamLoop(stream: ActiveStreamQueue): Promise<void> {
     if (stream.generation === playbackGeneration && activeStream === stream) {
       activeStream = null;
       releaseActiveSession();
+      setVoicePlaybackKeepAwake(false);
       emitSnapshot({ status: "idle", messageId: null, error: null });
     }
   } catch (error) {
@@ -402,6 +411,7 @@ async function runStreamLoop(stream: ActiveStreamQueue): Promise<void> {
       const message = error instanceof Error ? error.message : String(error);
       activeStream = null;
       releaseActiveSession();
+      setVoicePlaybackKeepAwake(false, { immediateRelease: true });
       emitSnapshot({ status: "idle", messageId: null, error: message });
     }
   } finally {
@@ -455,12 +465,13 @@ export async function appendStreamingSpeechChunks(input: {
   // Re-check suppression after async key lookup.
   if (suppressedStreamMessageIds.has(input.messageId)) return false;
 
-  stopSpeaking();
+  stopSpeakingInternal({ releaseKeepAwake: false });
   // Starting this message clears any prior suppression on itself only when explicitly new.
   suppressedStreamMessageIds.delete(input.messageId);
   const generation = playbackGeneration;
   const controller = new AbortController();
   activeAbortController = controller;
+  setVoicePlaybackKeepAwake(true);
   emitSnapshot({ status: "loading", messageId: input.messageId, error: null });
 
   const stream: ActiveStreamQueue = {
