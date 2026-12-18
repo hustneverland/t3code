@@ -65,7 +65,7 @@ const MAX_TITLE = 100;
 /**
  * One alert per pending center card. The id stays the same while the card is pending, so the
  * phone shows it once; it leaves the feed once the center no longer lists the card, which takes
- * the phone's alert down. The card is decided in DingTalk; the alert only opens the inbox.
+ * the phone's alert down. Tapping the alert opens the inbox, where the card can be decided.
  */
 function centerCardEvents(cards: ReadonlyArray<CenterApprovalCard>): PersonalNotificationEvent[] {
   return cards.map((card) => {

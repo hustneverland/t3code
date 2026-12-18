@@ -140,7 +140,7 @@ export type CenterApprovalDecideInput = typeof CenterApprovalDecideInput.Type;
  * - `decided`: this pick was recorded.
  * - `already_handled`: the card was decided, expired or replaced first (in DingTalk, say).
  * - `unavailable`: no center or approval token is configured here.
- * - `failed`: the center could not be reached or refused; nothing was recorded.
+ * - `failed`: no confirmation came back from the center; the card state after a refresh is what counts.
  */
 export const CenterApprovalDecideOutcome = Schema.Literals([
   "decided",
